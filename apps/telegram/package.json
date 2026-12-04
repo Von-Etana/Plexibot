@@ -1,0 +1,13 @@
+{
+  "name": "@plexi/telegram",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node --test",
+    "dev": "tsx watch src/index.ts"
+  }
+}

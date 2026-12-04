@@ -1,0 +1,60 @@
+x-node: &node
+  build:
+    context: .
+    dockerfile: infra/Dockerfile
+  init: true
+  develop:
+    watch:
+      - {action: rebuild, path: ./apps}
+      - {action: rebuild, path: ./packages}
+services:
+  init-secret:
+    image: alpine:3.22
+    volumes: [secrets:/keys]
+    command: [sh, -ec, 'umask 022; test -s /keys/db || head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /keys/db']
+  db:
+    image: timescale/timescaledb:latest-pg16
+    depends_on: {init-secret: {condition: service_completed_successfully}}
+    environment: {POSTGRES_USER: plexi, POSTGRES_DB: plexi, POSTGRES_PASSWORD_FILE: /keys/db}
+    volumes: [secrets:/keys:ro, pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, plexi]
+      interval: 2s
+      timeout: 2s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 40
+  migrate:
+    image: postgres:16-alpine
+    depends_on: {db: {condition: service_healthy}}
+    volumes: [./infra:/infra:ro, secrets:/keys:ro]
+    command: [sh, -ec, 'export PGPASSWORD=$$(cat /keys/db); exec psql -h db -U plexi -f /infra/apply.sql']
+  api:
+    <<: *node
+    depends_on: {migrate: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
+    volumes: [secrets:/keys:ro]
+    environment: {REDIS_URL: 'redis://redis:6379', LOG_LEVEL: '${LOG_LEVEL:-info}'}
+    command: [sh, -ec, 'export DATABASE_URL=postgres://plexi:$$(cat /keys/db)@db/plexi; exec pnpm --filter @plexi/api dev']
+    ports: ['127.0.0.1:3001:3001']
+  web:
+    <<: *node
+    command: [pnpm, --filter, '@plexi/web', dev]
+    ports: ['127.0.0.1:3000:3000']
+  worker:
+    <<: *node
+    command: [pnpm, --filter, '@plexi/worker', dev]
+  telegram:
+    <<: *node
+    command: [pnpm, --filter, '@plexi/telegram', dev]
+  research:
+    build: ./services/research
+    volumes: [./services/research:/app:ro]
+volumes:
+  pgdata:
+  secrets:
+

@@ -1,0 +1,21 @@
+{
+  "name": "@plexi/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node --import tsx --test test/*.test.mjs",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "fastify": "^5",
+    "@fastify/rate-limit": "^10",
+    "postgres": "^3",
+    "ioredis": "^5",
+    "drizzle-orm": "^0.45",
+    "@plexi/config": "workspace:*"
+  }
+}

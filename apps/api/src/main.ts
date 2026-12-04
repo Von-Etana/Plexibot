@@ -1,0 +1,32 @@
+import postgres from 'postgres';
+import { Redis } from 'ioredis';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { sql } from 'drizzle-orm';
+import { loadConfig } from '@plexi/config';
+import { createApi } from './index.js';
+const env = loadConfig(process.env);
+const client = postgres(env.DATABASE_URL, {
+  connect_timeout: 2,
+  connection: { statement_timeout: 2000 },
+});
+const db = drizzle(client);
+const redis = new Redis(env.REDIS_URL, {
+  connectTimeout: 2000,
+  commandTimeout: 2000,
+  maxRetriesPerRequest: 0,
+  enableOfflineQueue: false,
+});
+redis.on('error', () => {}); // Readiness reports dependency failures without logging connection strings.
+const app = await createApi(async () => {
+  const [rows] = await Promise.all([
+    db.execute(sql`select version from schema_migrations where version=1`),
+    redis.ping(),
+  ]);
+  if (rows.length !== 1) throw new Error('Missing schema');
+}, env.LOG_LEVEL);
+app.addHook('onClose', async () => {
+  redis.disconnect();
+  await client.end({ timeout: 2 });
+});
+process.once('SIGTERM', () => void app.close());
+await app.listen({ host: '0.0.0.0', port: env.API_PORT });

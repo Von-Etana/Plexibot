@@ -1,0 +1,29 @@
+{
+  "name": "@plexi/solana-hermes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start:martingale": "tsx src/bots/martingale-bot.ts",
+    "start:sniper": "tsx src/bots/sniper-bot.ts",
+    "start:both": "concurrently \"pnpm run start:martingale\" \"pnpm run start:sniper\"",
+    "dev:martingale": "tsx watch src/bots/martingale-bot.ts",
+    "dev:sniper": "tsx watch src/bots/sniper-bot.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node --import tsx --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@solana/spl-token": "^0.4",
+    "@solana/web3.js": "^1.98",
+    "dotenv": "^16",
+    "ioredis": "^5",
+    "openai": "^4",
+    "telegraf": "^4",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "concurrently": "^9"
+  }
+}

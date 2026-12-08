@@ -342,6 +342,27 @@ export default function StrategiesPage() {
           </div>
         )}
       </div>
+
+      <div className="card" style={{ marginTop: '1rem' }}>
+        <div className="card-header">
+          <h2 className="card-title">Hermes 4 Autonomous Solana Dual-Bots</h2>
+          <span className="badge badge-success">NousResearch/Hermes-4-70B · Min 1.0 SOL</span>
+        </div>
+        <div className="grid">
+          <div className="card" style={{ background: 'var(--surface-alt)' }}>
+            <strong>Bot A — Hermes Martingale Bot</strong>
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+              GMGN MCP + Jupiter v6 fallback · 10% base stake (2x on loss up to 40% cap) · +35% TP / -30% SL · -50% daily halt · Min 1.0 SOL.
+            </div>
+          </div>
+          <div className="card" style={{ background: 'var(--surface-alt)' }}>
+            <strong>Bot B — Hermes Sniper Bot</strong>
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+              GMGN MCP + Jupiter v6 fallback · Flat 10% stake (15% cap) · +30% TP / -30% SL · -40% daily halt · Min 1.0 SOL.
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

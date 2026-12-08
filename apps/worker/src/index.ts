@@ -9,6 +9,8 @@ import {
   grid,
   lrcutb,
   meanReversion,
+  memeMomentum,
+  memeSniperPullback,
   trend,
   twoMaAos,
 } from '@plexi/strategies';
@@ -31,6 +33,8 @@ const strategies = {
   lrcutb,
   bbrsi,
   two_ma_aos: twoMaAos,
+  meme_momentum: memeMomentum,
+  meme_sniper_pullback: memeSniperPullback,
 };
 
 async function ingestSandboxCandles(): Promise<void> {

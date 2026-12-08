@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import type { Fill, OrderIntent } from '@plexi/core/trading';
 export { SandboxExchange, assertTradeOnly } from './sandbox.js';
+export {
+  SolanaDexExchange,
+  assertSafeSolanaToken,
+  DEFAULT_SOLANA_SAFETY,
+  SOL_MINT,
+  USDC_MINT,
+  type SolanaTokenSafety,
+  type SolanaAccountConfig,
+  type JupiterQuote,
+} from './solana.js';
 
 const orderSchema = z.object({
   idempotencyKey: z.string().min(1),

@@ -50,6 +50,8 @@ export class MemoryApiStore implements ApiStore {
     { id: '00000000-0000-4000-8000-000000000010', slug: 'lrcutb', name: 'LRCUTB (LinReg + UT Bot)' },
     { id: '00000000-0000-4000-8000-000000000011', slug: 'bbrsi', name: 'BBRSI (Bollinger + RSI)' },
     { id: '00000000-0000-4000-8000-000000000012', slug: 'two_ma_aos', name: '2MAAOS (Dual MA + Andean)' },
+    { id: '00000000-0000-4000-8000-000000000013', slug: 'meme_momentum', name: 'Solana Meme Volume Breakout' },
+    { id: '00000000-0000-4000-8000-000000000014', slug: 'meme_sniper_pullback', name: 'Solana Meme Sniper Pullback' },
   ];
   private bots = new Map<string, BotRecord>();
   private positions: PositionRecord[] = [];

@@ -21,12 +21,13 @@ const disclosureSchema = z.object({
 });
 
 const connectAccountSchema = z.object({
-  venue: z.enum(['bybit', 'okx', 'simulated']),
+  venue: z.enum(['bybit', 'okx', 'solana_jupiter', 'simulated']),
   mode: z.enum(['paper', 'sandbox']),
   label: z.string().min(1).max(64),
   apiKey: z.string().optional(),
   secret: z.string().optional(),
   password: z.string().optional(),
+  publicKey: z.string().optional(),
   permissionProbe: z.unknown().optional(),
 });
 
@@ -41,6 +42,8 @@ const createBotSchema = z.object({
     'lrcutb',
     'bbrsi',
     'two_ma_aos',
+    'meme_momentum',
+    'meme_sniper_pullback',
   ]),
   timeframe: z.enum(['1m', '5m', '15m', '1h', '4h', '1d']),
   params: z.record(z.string(), z.unknown()),
@@ -179,27 +182,36 @@ export function registerTradingRoutes(
             .code(400)
             .send({ error: 'Sandbox mode requires a real exchange venue' });
         }
-        if (!data.apiKey || !data.secret) {
-          return res
-            .code(400)
-            .send({ error: 'API key and secret are required' });
-        }
-        try {
-          if (options.verifyExchangePermissions) {
-            await options.verifyExchangePermissions(
-              data.venue,
-              data.permissionProbe,
-            );
-          } else {
-            assertTradeOnly(data.venue, data.permissionProbe);
+        if (data.venue === 'solana_jupiter') {
+          const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+          if (!data.publicKey || !base58.test(data.publicKey)) {
+            return res
+              .code(400)
+              .send({ error: 'Valid Solana base58 wallet public key required' });
           }
-        } catch (err) {
-          return res.code(400).send({
-            error:
-              err instanceof Error
-                ? err.message
-                : 'Trade-only exchange key without withdrawal permission is required',
-          });
+        } else {
+          if (!data.apiKey || !data.secret) {
+            return res
+              .code(400)
+              .send({ error: 'API key and secret are required' });
+          }
+          try {
+            if (options.verifyExchangePermissions) {
+              await options.verifyExchangePermissions(
+                data.venue,
+                data.permissionProbe,
+              );
+            } else {
+              assertTradeOnly(data.venue, data.permissionProbe);
+            }
+          } catch (err) {
+            return res.code(400).send({
+              error:
+                err instanceof Error
+                  ? err.message
+                  : 'Trade-only exchange key without withdrawal permission is required',
+            });
+          }
         }
       }
 

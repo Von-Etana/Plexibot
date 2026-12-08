@@ -22,7 +22,9 @@ const TICKERS = [
   { pair: 'ARB/USD', price: '1.142', change: '+3.21%', up: true },
   { pair: 'OP/USD', price: '2.485', change: '+1.45%', up: true },
   { pair: 'SUI/USD', price: '4.120', change: '+6.08%', up: true },
-  { pair: 'LINK/USD', price: '24.65', change: '-0.38%', up: false },
+  { pair: 'BONK/SOL', price: '0.000038', change: '+18.40%', up: true },
+  { pair: 'WIF/SOL', price: '3.140', change: '+11.25%', up: true },
+  { pair: 'POPCAT/SOL', price: '1.420', change: '-4.12%', up: false },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {

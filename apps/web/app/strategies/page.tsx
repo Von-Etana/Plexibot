@@ -60,6 +60,20 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
     atrPeriod: 14,
     atrMultiplier: 2,
   },
+  meme_momentum: {
+    lookback: 12,
+    volumeMultiplier: 2.5,
+    atrPeriod: 10,
+    atrMultiplier: 2,
+  },
+  meme_sniper_pullback: {
+    fastEma: 8,
+    slowEma: 21,
+    rsiPeriod: 10,
+    rsiPullbackMax: 50,
+    atrPeriod: 10,
+    atrMultiplier: 2,
+  },
 };
 
 export default function StrategiesPage() {
@@ -154,7 +168,9 @@ export default function StrategiesPage() {
   const isHighRisk =
     selectedSlug === 'grid' ||
     selectedSlug === 'mean_reversion' ||
-    selectedSlug === 'bbrsi';
+    selectedSlug === 'bbrsi' ||
+    selectedSlug === 'meme_momentum' ||
+    selectedSlug === 'meme_sniper_pullback';
 
   return (
     <section aria-labelledby="strat-heading">
@@ -235,6 +251,16 @@ export default function StrategiesPage() {
                         id: '8',
                         slug: 'two_ma_aos',
                         name: '2MAAOS (Dual MA + Andean) · Rank #4',
+                      },
+                      {
+                        id: '9',
+                        slug: 'meme_momentum',
+                        name: 'Solana Meme Volume Breakout (Jupiter DEX)',
+                      },
+                      {
+                        id: '10',
+                        slug: 'meme_sniper_pullback',
+                        name: 'Solana Meme Sniper Pullback (Jupiter DEX)',
                       },
                     ]
                 ).map((s) => (

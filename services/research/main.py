@@ -29,13 +29,18 @@ class Candle(BaseModel):
 class BacktestRequest(BaseModel):
     strategy: Literal[
         "donchian", "trend", "grid", "mean_reversion",
-        "cezlsma", "lrcutb", "bbrsi", "two_ma_aos"
+        "cezlsma", "lrcutb", "bbrsi", "two_ma_aos",
+        "meme_momentum", "meme_sniper_pullback"
     ]
     candles: list[Candle]
     period: int = Field(default=20, ge=2, le=1000)
     fast: int = Field(default=10, ge=2, le=500)
     slow: int = Field(default=30, ge=3, le=1000)
-    lookback: int = Field(default=20, ge=5, le=200)
+    lookback: int = Field(default=20, ge=3, le=200)
+    volume_multiplier: float = Field(default=2.5, ge=1.1, le=20)
+    fast_ema: int = Field(default=8, ge=2, le=100)
+    slow_ema: int = Field(default=21, ge=5, le=300)
+    rsi_pullback_max: float = Field(default=50.0, ge=25, le=65)
     grid_step_percent: float = Field(default=1.5, gt=0, le=10)
     max_grid_levels: int = Field(default=3, ge=1, le=10)
     z_entry: float = Field(default=2.0, ge=1, le=5)
@@ -368,6 +373,20 @@ def signal(request: BacktestRequest, candles: list[Candle]) -> tuple[str, float]
                 side = "long"
             elif (fast_m[-1] < slow_m[-1] and aos_bear_cross) or (aos[-1][1] > aos[-1][0] and ma_bear_cross):
                 side = "short"
+    elif request.strategy == "meme_momentum" and len(candles) >= request.lookback + 1:
+        previous = candles[-request.lookback - 1:-1]
+        avg_vol = sum(c.volume for c in previous) / len(previous)
+        prev_high = max(c.high for c in previous)
+        if avg_vol > 0 and last.volume >= avg_vol * request.volume_multiplier and last.close > prev_high:
+            side = "long"
+    elif request.strategy == "meme_sniper_pullback" and len(candles) >= request.slow_ema + 2:
+        closes = [c.close for c in candles]
+        fast_e = ema(closes, request.fast_ema)
+        slow_e = ema(closes, request.slow_ema)
+        r = rsi_series(closes, request.rsi_period)
+        if len(fast_e) >= 2 and len(slow_e) >= 2 and len(r) >= 2:
+            if fast_e[-1] > slow_e[-1] and r[-2] <= request.rsi_pullback_max and last.close > last.open and last.close > fast_e[-1]:
+                side = "long"
     if side:
         stop = last.close + (-1 if side == "long" else 1) * volatility * request.atr_multiplier
         if stop > 0:

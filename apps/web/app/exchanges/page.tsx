@@ -12,10 +12,11 @@ interface ExchangeAccount {
 
 export default function ExchangesPage() {
   const [accounts, setAccounts] = useState<ExchangeAccount[]>([]);
-  const [venue, setVenue] = useState<'bybit' | 'okx'>('bybit');
+  const [venue, setVenue] = useState<'bybit' | 'okx' | 'solana_jupiter'>('bybit');
   const [label, setLabel] = useState('Bybit Testnet');
   const [apiKey, setApiKey] = useState('');
   const [secret, setSecret] = useState('');
+  const [publicKey, setPublicKey] = useState('');
   const [allowWithdraw, setAllowWithdraw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -58,9 +59,9 @@ export default function ExchangesPage() {
           venue,
           mode: 'sandbox',
           label,
-          apiKey,
-          secret,
-          permissionProbe,
+          ...(venue === 'solana_jupiter'
+            ? { publicKey }
+            : { apiKey, secret, permissionProbe }),
         }),
       });
       setApiKey('');
@@ -100,10 +101,13 @@ export default function ExchangesPage() {
               <select
                 id="ex-venue"
                 value={venue}
-                onChange={(e) => setVenue(e.target.value as 'bybit' | 'okx')}
+                onChange={(e) =>
+                  setVenue(e.target.value as 'bybit' | 'okx' | 'solana_jupiter')
+                }
               >
                 <option value="bybit">Bybit (Sandbox)</option>
                 <option value="okx">OKX (Sandbox)</option>
+                <option value="solana_jupiter">Solana · Jupiter DEX (Devnet)</option>
               </select>
             </div>
             <div className="field">
@@ -115,35 +119,53 @@ export default function ExchangesPage() {
                 onChange={(e) => setLabel(e.target.value)}
               />
             </div>
-            <div className="field">
-              <label htmlFor="ex-key">API Key</label>
-              <input
-                id="ex-key"
-                required
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="ex-secret">API Secret</label>
-              <input
-                id="ex-secret"
-                type="password"
-                required
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>
+            {venue === 'solana_jupiter' ? (
+              <div className="field">
+                <label htmlFor="ex-sol-pub">Solana Wallet Public Key (Base58)</label>
                 <input
-                  type="checkbox"
-                  checked={allowWithdraw}
-                  onChange={(e) => setAllowWithdraw(e.target.checked)}
-                />{' '}
-                Simulate withdrawal-enabled key (should be rejected)
-              </label>
-            </div>
+                  id="ex-sol-pub"
+                  required
+                  placeholder="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+                  value={publicKey}
+                  onChange={(e) => setPublicKey(e.target.value)}
+                />
+                <small style={{ color: 'var(--text-muted)' }}>
+                  Mint/Freeze authority, min $25k liquidity, and top-10 holder caps are enforced automatically.
+                </small>
+              </div>
+            ) : (
+              <>
+                <div className="field">
+                  <label htmlFor="ex-key">API Key</label>
+                  <input
+                    id="ex-key"
+                    required
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ex-secret">API Secret</label>
+                  <input
+                    id="ex-secret"
+                    type="password"
+                    required
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={allowWithdraw}
+                      onChange={(e) => setAllowWithdraw(e.target.checked)}
+                    />{' '}
+                    Simulate withdrawal-enabled key (should be rejected)
+                  </label>
+                </div>
+              </>
+            )}
             <button type="submit" className="btn btn-primary">
               Validate &amp; Encrypt Key
             </button>

@@ -4,6 +4,7 @@ import { atr, ema } from './indicators.js';
 export { atr } from './indicators.js';
 export { managePosition, confirmPartial } from './management.js';
 export { cezlsma, lrcutb, bbrsi, twoMaAos } from './forex.js';
+export { memeMomentum, memeSniperPullback } from './solana.js';
 
 const common = {
   atrPeriod: z.number().int().min(2).max(500),

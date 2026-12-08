@@ -89,3 +89,26 @@ console.log(JSON.stringify(out));"""
                 else:
                     self.assertEqual(left[0], right[0])
                     self.assertAlmostEqual(left[1], right[1], places=6)
+
+    def test_solana_meme_typescript_python_parity(self):
+        root = Path(__file__).resolve().parents[2]
+        candles = [
+            dict(time=i * 60000, open=1.0, high=1.05, low=0.95, close=1.0, volume=1000)
+            for i in range(12)
+        ] + [
+            dict(time=12 * 60000, open=1.01, high=1.16, low=1.0, close=1.14, volume=4500)
+        ]
+        req = BacktestRequest.model_validate(
+            dict(strategy="meme_momentum", candles=candles, lookback=12, volume_multiplier=2.5,
+                 atr_period=10, atr_multiplier=2, start=0, end=13 * 60000)
+        )
+        py_sig = signal(req, req.candles)
+        code = """import {memeMomentum} from './packages/strategies/src/index.ts';
+const candles=JSON.parse(process.argv[1]);
+console.log(JSON.stringify(memeMomentum.evaluate({botId:'b',strategyId:'meme_momentum',symbol:'BONK/SOL',timeframe:'1m',candles,params:memeMomentum.defaultParams})[0]));"""
+        proc = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", code, json.dumps(candles)],
+                              cwd=root, capture_output=True, text=True, check=True)
+        ts_sig = json.loads(proc.stdout)
+        self.assertIsNotNone(py_sig)
+        self.assertEqual(py_sig[0], ts_sig["side"])
+        self.assertAlmostEqual(py_sig[1], ts_sig["stop"], places=8)

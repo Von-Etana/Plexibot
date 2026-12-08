@@ -3,11 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "dependencies": {"@plexi/core": "workspace:*", "@plexi/risk": "workspace:*", "@plexi/strategies": "workspace:*", "@plexi/exchange": "workspace:*", "postgres": "^3"},
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test",
+    "test": "node --import tsx --test test/*.test.mjs",
     "dev": "tsx watch src/index.ts"
   }
 }

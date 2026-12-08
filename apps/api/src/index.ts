@@ -1,13 +1,46 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-export async function createApi(ready: () => Promise<void>, level = 'info') {
+import { createAuthGuards } from './auth-middleware.js';
+import { MemoryApiStore } from './memory-store.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import {
+  registerTradingRoutes,
+  type TradingRouteOptions,
+} from './routes/trading.js';
+import type { ApiStore } from './store.js';
+
+export interface CreateApiOptions {
+  store?: ApiStore;
+  trading?: TradingRouteOptions;
+  corsOrigin?: string;
+}
+
+export async function createApi(
+  ready: () => Promise<void>,
+  level = 'info',
+  options: CreateApiOptions = {},
+) {
   const app = Fastify({
     logger: { level, serializers: { req: (req) => ({ method: req.method }) } },
     requestIdHeader: false,
   });
   await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
+  const corsOrigin =
+    options.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:3000';
   app.addHook('onRequest', async (req, res) => {
     res.header('x-request-id', req.id);
+    res.header('access-control-allow-origin', corsOrigin);
+    res.header(
+      'access-control-allow-methods',
+      'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    );
+    res.header(
+      'access-control-allow-headers',
+      'content-type,authorization,x-telegram-secret,x-admin-totp',
+    );
+    if (req.method === 'OPTIONS') {
+      return res.code(204).send();
+    }
   });
   app.get('/health', async () => ({ status: 'up' }));
   app.get('/ready', async (_req, res) => {
@@ -18,6 +51,12 @@ export async function createApi(ready: () => Promise<void>, level = 'info') {
       return res.code(503).send({ status: 'unavailable' });
     }
   });
+
+  const store = options.store ?? new MemoryApiStore();
+  const guards = createAuthGuards(store);
+  registerAuthRoutes(app, store, guards);
+  registerTradingRoutes(app, store, guards, options.trading);
+
   app.setErrorHandler((error, req, res) => {
     const status =
       error instanceof Error &&
@@ -26,12 +65,10 @@ export async function createApi(ready: () => Promise<void>, level = 'info') {
         ? error.statusCode
         : 500;
     req.log.warn({ status }, 'Request failed');
-    res
-      .code(status)
-      .send({
-        error: status === 429 ? 'Rate limit exceeded' : 'Request failed',
-        requestId: req.id,
-      });
+    res.code(status).send({
+      error: status === 429 ? 'Rate limit exceeded' : 'Request failed',
+      requestId: req.id,
+    });
   });
   return app;
 }

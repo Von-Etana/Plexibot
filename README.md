@@ -1,6 +1,8 @@
 # Plexi Bot
 
-Phase 0 establishes the local paper environment. The API exposes health and dependency readiness. The database starts with one synthetic exchange account and sixty one-minute candles.
+Phase 0 establishes the local paper environment. The API exposes health and dependency readiness. The database starts with one synthetic exchange account and 63 one-minute candles.
+
+Phase 1 adds a paper execution runner, risk checks, EMA and Donchian signals, position management, and a research backtest endpoint. To run the deterministic paper scenario without Docker, install dependencies and run `node --import tsx scripts/paper-phase1.mjs`. It prints orders, position events and an equity curve. The Compose worker polls the seeded paper bot every minute and stores its runtime and relational trade records in PostgreSQL.
 
 ## Run the foundation demo
 

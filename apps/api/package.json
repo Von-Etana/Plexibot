@@ -16,6 +16,11 @@
     "postgres": "^3",
     "ioredis": "^5",
     "drizzle-orm": "^0.45",
-    "@plexi/config": "workspace:*"
+    "zod": "^4",
+    "@plexi/config": "workspace:*",
+    "@plexi/core": "workspace:*",
+    "@plexi/exchange": "workspace:*",
+    "@plexi/risk": "workspace:*",
+    "@plexi/strategies": "workspace:*"
   }
 }

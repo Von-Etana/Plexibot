@@ -47,7 +47,10 @@ services:
     ports: ['127.0.0.1:3000:3000']
   worker:
     <<: *node
-    command: [pnpm, --filter, '@plexi/worker', dev]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    volumes: [secrets:/keys:ro]
+    environment: {CREDENTIAL_KEY_ID: '${CREDENTIAL_KEY_ID:-}', CREDENTIAL_KEYS_JSON: '${CREDENTIAL_KEYS_JSON:-}'}
+    command: [sh, -ec, 'export DATABASE_URL=postgres://plexi:$$(cat /keys/db)@db/plexi; exec pnpm --filter @plexi/worker dev']
   telegram:
     <<: *node
     command: [pnpm, --filter, '@plexi/telegram', dev]

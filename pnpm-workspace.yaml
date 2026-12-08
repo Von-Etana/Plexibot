@@ -3,5 +3,9 @@ packages:
   - packages/*
   - services/*
 allowBuilds:
+  bufferutil: true
+  ccxt: true
   esbuild: true
   sharp: true
+overrides:
+  ws: ^8.23.1

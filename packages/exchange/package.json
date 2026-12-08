@@ -3,10 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@plexi/core": "workspace:*",
+    "@plexi/risk": "workspace:*",
+    "ccxt": "^4.5.95",
+    "zod": "^4"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test"
+    "test": "node --import tsx --test test/*.test.mjs"
   }
 }

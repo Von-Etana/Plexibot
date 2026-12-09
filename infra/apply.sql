@@ -17,5 +17,10 @@ SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version=3) AS apply_third 
 \ir migrations/003_phase2_web_telegram.sql
 INSERT INTO schema_migrations(version) VALUES (3);
 \endif
+SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version=4) AS apply_fourth \gset
+\if :apply_fourth
+\ir migrations/004_phase3_billing_admin.sql
+INSERT INTO schema_migrations(version) VALUES (4);
+\endif
 \ir seed/demo.sql
 COMMIT;

@@ -4,6 +4,10 @@ import { createAuthGuards } from './auth-middleware.js';
 import { MemoryApiStore } from './memory-store.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import {
+  registerBillingRoutes,
+  type BillingRouteOptions,
+} from './routes/billing.js';
+import {
   registerTradingRoutes,
   type TradingRouteOptions,
 } from './routes/trading.js';
@@ -12,6 +16,7 @@ import type { ApiStore } from './store.js';
 export interface CreateApiOptions {
   store?: ApiStore;
   trading?: TradingRouteOptions;
+  billing?: BillingRouteOptions;
   corsOrigin?: string;
 }
 
@@ -56,6 +61,7 @@ export async function createApi(
   const guards = createAuthGuards(store);
   registerAuthRoutes(app, store, guards);
   registerTradingRoutes(app, store, guards, options.trading);
+  registerBillingRoutes(app, store, guards, options.billing);
 
   app.setErrorHandler((error, req, res) => {
     const status =

@@ -4,15 +4,20 @@ import type {
   ApiStore,
   AuditLogRecord,
   BotRecord,
+  CommissionLedgerRecord,
   EquityPoint,
   ExchangeAccountRecord,
   FillRecord,
+  InvoiceRecord,
   JournalNoteRecord,
   PositionRecord,
+  RebateRecord,
+  ReconciliationRecord,
   RiskProfile,
   RiskSettingsRecord,
   SessionRecord,
   StrategyRecord,
+  SubscriptionRecord,
   TelegramLinkRecord,
   TelegramSettingsRecord,
   UserRecord,
@@ -63,6 +68,15 @@ export class MemoryApiStore implements ApiStore {
   public notifications: { userId: string; channel: string; message: string }[] = [];
   public killSwitches: { userId: string; scope: string; enabled: boolean; reason: string; botId?: string }[] = [];
   private auditLogs: AuditLogRecord[] = [];
+  private subscriptions = new Map<string, SubscriptionRecord>();
+  private webhookEvents = new Set<string>();
+  private invoices: InvoiceRecord[] = [];
+  private backtestCounts = new Map<string, number>();
+  private equityFlows: Array<{ userId: string; kind: 'deposit' | 'withdrawal'; amount: number }> = [];
+  private commissionLedger: CommissionLedgerRecord[] = [];
+  private rebates: RebateRecord[] = [];
+  private reconciliations: ReconciliationRecord[] = [];
+  public dataRequests: Array<{ userId: string; kind: 'export' | 'delete'; createdAt: Date }> = [];
 
   async createUser(input: {
     email: string;
@@ -538,5 +552,225 @@ export class MemoryApiStore implements ApiStore {
 
   async listAuditLog(): Promise<AuditLogRecord[]> {
     return this.auditLogs.slice(0, 100);
+  }
+
+  async getActiveSubscription(userId: string): Promise<SubscriptionRecord | null> {
+    return this.subscriptions.get(userId) ?? null;
+  }
+
+  async upsertSubscription(input: {
+    userId: string;
+    plan: string;
+    provider: string;
+    externalId: string;
+    status: string;
+    currency: string;
+    graceUntil?: Date | null;
+    cancelAtPeriodEnd?: boolean;
+    retryCount?: number;
+  }): Promise<SubscriptionRecord> {
+    const existing = this.subscriptions.get(input.userId);
+    const now = new Date();
+    const record: SubscriptionRecord = {
+      id: existing?.id ?? randomUUID(),
+      userId: input.userId,
+      plan: input.plan,
+      provider: input.provider,
+      externalId: input.externalId,
+      status: input.status,
+      currency: input.currency,
+      interval: 'monthly',
+      currentPeriodStart: existing?.currentPeriodStart ?? now,
+      currentPeriodEnd:
+        existing?.currentPeriodEnd ?? new Date(now.getTime() + 30 * 86400_000),
+      graceUntil: input.graceUntil ?? null,
+      cancelAtPeriodEnd: input.cancelAtPeriodEnd ?? false,
+      retryCount: input.retryCount ?? 0,
+      createdAt: existing?.createdAt ?? now,
+    };
+    this.subscriptions.set(input.userId, record);
+    return { ...record };
+  }
+
+  async recordWebhookEvent(
+    provider: string,
+    eventId: string,
+  ): Promise<boolean> {
+    const key = `${provider}:${eventId}`;
+    if (this.webhookEvents.has(key)) return false;
+    this.webhookEvents.add(key);
+    return true;
+  }
+
+  async listInvoices(userId: string): Promise<InvoiceRecord[]> {
+    const sub = this.subscriptions.get(userId);
+    if (!sub) return [];
+    return this.invoices.filter((i) => i.subscriptionId === sub.id);
+  }
+
+  async createInvoice(input: {
+    subscriptionId: string;
+    amount: number;
+    currency: string;
+    externalId: string;
+  }): Promise<InvoiceRecord> {
+    const inv: InvoiceRecord = {
+      id: randomUUID(),
+      subscriptionId: input.subscriptionId,
+      amount: input.amount,
+      currency: input.currency,
+      externalId: input.externalId,
+      createdAt: new Date(),
+    };
+    this.invoices.push(inv);
+    return { ...inv };
+  }
+
+  async getDailyBacktestCount(userId: string): Promise<number> {
+    const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;
+    return this.backtestCounts.get(key) ?? 0;
+  }
+
+  async incrementDailyBacktestCount(userId: string): Promise<void> {
+    const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;
+    this.backtestCounts.set(key, (this.backtestCounts.get(key) ?? 0) + 1);
+  }
+
+  async recordEquityFlow(input: {
+    userId: string;
+    accountId: string;
+    kind: 'deposit' | 'withdrawal';
+    amount: number;
+    currency: string;
+  }): Promise<void> {
+    this.equityFlows.push({
+      userId: input.userId,
+      kind: input.kind,
+      amount: input.amount,
+    });
+  }
+
+  async getCumulativeNetFlows(userId: string): Promise<number> {
+    return this.equityFlows
+      .filter((f) => f.userId === userId)
+      .reduce((sum, f) => sum + (f.kind === 'deposit' ? f.amount : -f.amount), 0);
+  }
+
+  async listCommissionLedger(userId?: string): Promise<CommissionLedgerRecord[]> {
+    return (
+      userId
+        ? this.commissionLedger.filter((c) => c.userId === userId)
+        : this.commissionLedger
+    ).map((c) => ({ ...c }));
+  }
+
+  async appendCommissionEntry(input: {
+    userId: string;
+    invoiceId?: string | null;
+    previousHigh: number;
+    endingEquity: number;
+    fee: number;
+    periodEnd: string;
+    prevHash: string;
+    entryHash: string;
+    calculationInputs: Record<string, unknown>;
+  }): Promise<CommissionLedgerRecord> {
+    const entry: CommissionLedgerRecord = {
+      id: randomUUID(),
+      userId: input.userId,
+      invoiceId: input.invoiceId ?? null,
+      previousHigh: input.previousHigh,
+      endingEquity: input.endingEquity,
+      fee: input.fee,
+      periodEnd: input.periodEnd,
+      prevHash: input.prevHash,
+      entryHash: input.entryHash,
+      calculationInputs: input.calculationInputs,
+      adjustmentAmount: 0,
+      adjustmentReason: null,
+      adjustedBy: null,
+      approvedBy: null,
+      createdAt: new Date(),
+    };
+    this.commissionLedger.push(entry);
+    return { ...entry };
+  }
+
+  async requestLedgerAdjustment(input: {
+    ledgerId: string;
+    amount: number;
+    reason: string;
+    adjustedBy: string;
+  }): Promise<CommissionLedgerRecord | null> {
+    const entry = this.commissionLedger.find((c) => c.id === input.ledgerId);
+    if (!entry) return null;
+    entry.adjustmentAmount = input.amount;
+    entry.adjustmentReason = input.reason;
+    entry.adjustedBy = input.adjustedBy;
+    entry.approvedBy = null;
+    return { ...entry };
+  }
+
+  async approveLedgerAdjustment(input: {
+    ledgerId: string;
+    approvedBy: string;
+  }): Promise<CommissionLedgerRecord | null> {
+    const entry = this.commissionLedger.find((c) => c.id === input.ledgerId);
+    if (!entry || !entry.adjustedBy) return null;
+    if (entry.adjustedBy === input.approvedBy) {
+      throw new Error('Dual approval requires a different admin user');
+    }
+    entry.approvedBy = input.approvedBy;
+    entry.fee = Math.max(0, Number((entry.fee + entry.adjustmentAmount).toFixed(2)));
+    return { ...entry };
+  }
+
+  async listRebateAttributions(): Promise<RebateRecord[]> {
+    return this.rebates.map((r) => ({ ...r }));
+  }
+
+  async recordRebateAttribution(input: {
+    userId: string;
+    venue: string;
+    attributionId: string;
+    estimatedRebateUsd: number;
+  }): Promise<RebateRecord> {
+    const rec: RebateRecord = {
+      id: randomUUID(),
+      ...input,
+      createdAt: new Date(),
+    };
+    this.rebates.push(rec);
+    return { ...rec };
+  }
+
+  async listReconciliationEvents(): Promise<ReconciliationRecord[]> {
+    return this.reconciliations.map((r) => ({ ...r }));
+  }
+
+  async recordReconciliationEvent(input: {
+    accountId: string;
+    botId?: string | null;
+    expectedBalance: number;
+    actualBalance: number;
+    status: 'ok' | 'mismatch';
+    details: Record<string, unknown>;
+  }): Promise<ReconciliationRecord> {
+    const rec: ReconciliationRecord = {
+      id: randomUUID(),
+      accountId: input.accountId,
+      botId: input.botId ?? null,
+      expectedBalance: input.expectedBalance,
+      actualBalance: input.actualBalance,
+      status: input.status,
+      details: input.details,
+      createdAt: new Date(),
+    };
+    this.reconciliations.unshift(rec);
+    return { ...rec };
+  }
+
+  async recordDataRequest(userId: string, kind: 'export' | 'delete'): Promise<void> {
+    this.dataRequests.push({ userId, kind, createdAt: new Date() });
   }
 }

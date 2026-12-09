@@ -12,6 +12,8 @@ const USER_LINKS = [
   { href: '/risk', label: 'Risk & Telegram' },
   { href: '/onboarding', label: 'Onboarding & 2FA' },
   { href: '/journal', label: 'Trade Journal' },
+  { href: '/billing', label: 'Billing & Plans' },
+  { href: '/legal', label: 'Legal & Compliance' },
 ];
 
 const TICKERS = [

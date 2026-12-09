@@ -10,6 +10,7 @@ import { assertTradeOnly } from '@plexi/exchange';
 import { hashToken, randomToken, verifyTotp } from '../crypto.js';
 import type { ApiStore, RiskProfile } from '../store.js';
 import type { createAuthGuards } from '../auth-middleware.js';
+import { EntitlementService } from '../billing/entitlements.js';
 
 const quizSchema = z.object({
   answers: z.array(z.number().int().min(1).max(3)).length(5),
@@ -117,6 +118,7 @@ export function registerTradingRoutes(
     if (options.keyProvider) return options.keyProvider;
     return credentialKeyProvider(process.env);
   };
+  const entitlements = new EntitlementService(store);
 
   app.post(
     '/onboarding/quiz',
@@ -177,6 +179,10 @@ export function registerTradingRoutes(
       }
       const data = parsed.data;
       if (data.mode === 'sandbox') {
+        const exCheck = await entitlements.canConnectExchange(req.auth!.user.id);
+        if (!exCheck.allowed) {
+          return res.code(403).send({ error: exCheck.reason });
+        }
         if (data.venue === 'simulated') {
           return res
             .code(400)
@@ -271,6 +277,13 @@ export function registerTradingRoutes(
     const account = accounts.find((a) => a.id === parsed.data.accountId);
     if (!account) {
       return res.code(404).send({ error: 'Exchange account not found' });
+    }
+    const entCheck = await entitlements.canCreateBot(
+      req.auth!.user.id,
+      account.mode,
+    );
+    if (!entCheck.allowed) {
+      return res.code(403).send({ error: entCheck.reason });
     }
     const user = req.auth!.user;
     if (
@@ -431,6 +444,11 @@ export function registerTradingRoutes(
     '/backtest',
     { preHandler: guards.requireAuth },
     async (req, res) => {
+      const btCheck = await entitlements.canRunBacktest(req.auth!.user.id);
+      if (!btCheck.allowed) {
+        return res.code(403).send({ error: btCheck.reason });
+      }
+      await store.incrementDailyBacktestCount(req.auth!.user.id);
       const researchUrl = options.researchUrl ?? process.env.RESEARCH_URL;
       if (!researchUrl) {
         return res.code(503).send({ error: 'Research service unavailable' });

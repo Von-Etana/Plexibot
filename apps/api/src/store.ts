@@ -134,6 +134,70 @@ export interface AuditLogRecord {
   createdAt: Date;
 }
 
+export interface SubscriptionRecord {
+  id: string;
+  userId: string;
+  plan: string;
+  provider: string;
+  externalId: string;
+  status: string;
+  currency: string;
+  interval: 'monthly';
+  currentPeriodStart: Date;
+  currentPeriodEnd: Date;
+  graceUntil: Date | null;
+  cancelAtPeriodEnd: boolean;
+  retryCount: number;
+  createdAt: Date;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  subscriptionId: string;
+  amount: number;
+  currency: string;
+  externalId: string;
+  createdAt: Date;
+}
+
+export interface CommissionLedgerRecord {
+  id: string;
+  userId: string;
+  invoiceId: string | null;
+  previousHigh: number;
+  endingEquity: number;
+  fee: number;
+  periodEnd: string;
+  prevHash: string;
+  entryHash: string;
+  calculationInputs: Record<string, unknown>;
+  adjustmentAmount: number;
+  adjustmentReason: string | null;
+  adjustedBy: string | null;
+  approvedBy: string | null;
+  createdAt: Date;
+}
+
+export interface RebateRecord {
+  id: string;
+  userId: string;
+  venue: string;
+  attributionId: string;
+  estimatedRebateUsd: number;
+  createdAt: Date;
+}
+
+export interface ReconciliationRecord {
+  id: string;
+  accountId: string;
+  botId: string | null;
+  expectedBalance: number;
+  actualBalance: number;
+  status: 'ok' | 'mismatch';
+  details: Record<string, unknown>;
+  createdAt: Date;
+}
+
 export interface ApiStore {
   // Users
   createUser(input: {
@@ -261,4 +325,80 @@ export interface ApiStore {
     details: Record<string, unknown>;
   }): Promise<AuditLogRecord>;
   listAuditLog(): Promise<AuditLogRecord[]>;
+
+  // Phase 3: Billing, HWM Commission, Rebates, Reconciliation, Compliance
+  getActiveSubscription(userId: string): Promise<SubscriptionRecord | null>;
+  upsertSubscription(input: {
+    userId: string;
+    plan: string;
+    provider: string;
+    externalId: string;
+    status: string;
+    currency: string;
+    graceUntil?: Date | null;
+    cancelAtPeriodEnd?: boolean;
+    retryCount?: number;
+  }): Promise<SubscriptionRecord>;
+  recordWebhookEvent(
+    provider: string,
+    eventId: string,
+    eventType: string,
+    payload: Record<string, unknown>,
+  ): Promise<boolean>;
+  listInvoices(userId: string): Promise<InvoiceRecord[]>;
+  createInvoice(input: {
+    subscriptionId: string;
+    amount: number;
+    currency: string;
+    externalId: string;
+  }): Promise<InvoiceRecord>;
+  getDailyBacktestCount(userId: string): Promise<number>;
+  incrementDailyBacktestCount(userId: string): Promise<void>;
+  recordEquityFlow(input: {
+    userId: string;
+    accountId: string;
+    kind: 'deposit' | 'withdrawal';
+    amount: number;
+    currency: string;
+  }): Promise<void>;
+  getCumulativeNetFlows(userId: string): Promise<number>;
+  listCommissionLedger(userId?: string): Promise<CommissionLedgerRecord[]>;
+  appendCommissionEntry(input: {
+    userId: string;
+    invoiceId?: string | null;
+    previousHigh: number;
+    endingEquity: number;
+    fee: number;
+    periodEnd: string;
+    prevHash: string;
+    entryHash: string;
+    calculationInputs: Record<string, unknown>;
+  }): Promise<CommissionLedgerRecord>;
+  requestLedgerAdjustment(input: {
+    ledgerId: string;
+    amount: number;
+    reason: string;
+    adjustedBy: string;
+  }): Promise<CommissionLedgerRecord | null>;
+  approveLedgerAdjustment(input: {
+    ledgerId: string;
+    approvedBy: string;
+  }): Promise<CommissionLedgerRecord | null>;
+  listRebateAttributions(): Promise<RebateRecord[]>;
+  recordRebateAttribution(input: {
+    userId: string;
+    venue: string;
+    attributionId: string;
+    estimatedRebateUsd: number;
+  }): Promise<RebateRecord>;
+  listReconciliationEvents(): Promise<ReconciliationRecord[]>;
+  recordReconciliationEvent(input: {
+    accountId: string;
+    botId?: string | null;
+    expectedBalance: number;
+    actualBalance: number;
+    status: 'ok' | 'mismatch';
+    details: Record<string, unknown>;
+  }): Promise<ReconciliationRecord>;
+  recordDataRequest(userId: string, kind: 'export' | 'delete'): Promise<void>;
 }

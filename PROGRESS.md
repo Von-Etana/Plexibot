@@ -58,3 +58,17 @@ Checks observed on 2026-12-07:
 - `pnpm exec turbo run lint typecheck test build --concurrency=3`: 40 successful tasks across 10 workspaces.
 - `python -m unittest discover -s services/research`: 2 tests passed.
 - Remaining Phase 2 gates: Playwright E2E test and Lighthouse accessibility audit (>= 90) against a live running stack.
+
+
+## Phase 3 · Billing, Commission, and Admin (implemented)
+
+Implemented on 2026-12-09:
+- Database migration `infra/migrations/004_phase3_billing_admin.sql` (monthly subscription fields, `billing_webhook_events`, `equity_flows`, SHA-256 hash-chained `commission_ledger` with dual-approval columns, `rebate_attributions`, `reconciliation_events`, `data_requests`) and ADR `docs/adr/0003-hwm-commission-model.md`.
+- Monthly subscription plans (`free`, `starter`, `pro`, `elite` across `USD`, `EUR`, `NGN`) with proration, Stripe (HMAC-SHA256) & Paystack (HMAC-SHA512) billing providers, idempotent webhook processing, 7-day grace window, and central `EntitlementService` enforcing bot/exchange/backtest limits and safe downgrade.
+- Deposit/withdrawal-neutral High-Water-Mark (HWM) commission ledger with SHA-256 hash chaining (`prev_hash`, `entry_hash`), zero fee on losses/deposits, recovery-window logic, rebate attribution, and reconciliation mismatch audit events.
+- 2FA-gated admin routes with dual-approval manual ledger adjustments, user billing/invoice/HWM breakdown page (`/billing`), and legal/GDPR export & deletion endpoints (`/legal`).
+
+Checks observed on 2026-12-09:
+- `pnpm exec turbo run lint typecheck test build --concurrency=1`: 44/44 tasks passed across 11 workspaces (including `phase3-billing.test.mjs` and `phase3-hwm.test.mjs` with 50-sequence property invariant).
+- `python -m unittest discover -s services/research`: 4/4 tests passed.
+- Remaining Phase 3 gates: live Postgres migration replay against Docker (`004_phase3_billing_admin.sql`) and live Stripe/Paystack sandbox webhook credentials.

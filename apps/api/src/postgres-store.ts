@@ -4,15 +4,20 @@ import type {
   ApiStore,
   AuditLogRecord,
   BotRecord,
+  CommissionLedgerRecord,
   EquityPoint,
   ExchangeAccountRecord,
   FillRecord,
+  InvoiceRecord,
   JournalNoteRecord,
   PositionRecord,
+  RebateRecord,
+  ReconciliationRecord,
   RiskProfile,
   RiskSettingsRecord,
   SessionRecord,
   StrategyRecord,
+  SubscriptionRecord,
   TelegramLinkRecord,
   TelegramSettingsRecord,
   UserRecord,
@@ -656,5 +661,330 @@ export class PostgresApiStore implements ApiStore {
       details: (row.details as Record<string, unknown>) ?? {},
       createdAt: new Date(String(row.created_at)),
     }));
+  }
+
+  async getActiveSubscription(userId: string): Promise<SubscriptionRecord | null> {
+    const [row] = await this.db`
+      SELECT * FROM subscriptions WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1
+    `;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      plan: String(row.plan),
+      provider: String(row.provider),
+      externalId: String(row.external_id),
+      status: String(row.status),
+      currency: String(row.currency ?? 'USD'),
+      interval: 'monthly',
+      currentPeriodStart: new Date(String(row.current_period_start ?? row.created_at)),
+      currentPeriodEnd: new Date(String(row.current_period_end ?? row.created_at)),
+      graceUntil: row.grace_until ? new Date(String(row.grace_until)) : null,
+      cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+      retryCount: Number(row.retry_count ?? 0),
+      createdAt: new Date(String(row.created_at)),
+    };
+  }
+
+  async upsertSubscription(input: {
+    userId: string;
+    plan: string;
+    provider: string;
+    externalId: string;
+    status: string;
+    currency: string;
+    graceUntil?: Date | null;
+    cancelAtPeriodEnd?: boolean;
+    retryCount?: number;
+  }): Promise<SubscriptionRecord> {
+    const [row] = await this.db`
+      INSERT INTO subscriptions (user_id, plan, provider, external_id, status, currency, grace_until, cancel_at_period_end, retry_count)
+      VALUES (${input.userId}, ${input.plan}, ${input.provider}, ${input.externalId}, ${input.status}, ${input.currency}, ${input.graceUntil ?? null}, ${input.cancelAtPeriodEnd ?? false}, ${input.retryCount ?? 0})
+      ON CONFLICT (provider, external_id) DO UPDATE SET
+        plan = EXCLUDED.plan,
+        status = EXCLUDED.status,
+        currency = EXCLUDED.currency,
+        grace_until = EXCLUDED.grace_until,
+        cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+        retry_count = EXCLUDED.retry_count
+      RETURNING *
+    `;
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      plan: String(row.plan),
+      provider: String(row.provider),
+      externalId: String(row.external_id),
+      status: String(row.status),
+      currency: String(row.currency ?? 'USD'),
+      interval: 'monthly',
+      currentPeriodStart: new Date(String(row.current_period_start ?? row.created_at)),
+      currentPeriodEnd: new Date(String(row.current_period_end ?? row.created_at)),
+      graceUntil: row.grace_until ? new Date(String(row.grace_until)) : null,
+      cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+      retryCount: Number(row.retry_count ?? 0),
+      createdAt: new Date(String(row.created_at)),
+    };
+  }
+
+  async recordWebhookEvent(
+    provider: string,
+    eventId: string,
+    eventType: string,
+    payload: Record<string, unknown>,
+  ): Promise<boolean> {
+    const rows = await this.db`
+      INSERT INTO billing_webhook_events (provider, event_id, event_type, payload)
+      VALUES (${provider}, ${eventId}, ${eventType}, ${this.db.json(payload as never)})
+      ON CONFLICT (provider, event_id) DO NOTHING
+      RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  async listInvoices(userId: string): Promise<InvoiceRecord[]> {
+    const rows = await this.db`
+      SELECT i.* FROM invoices i
+      JOIN subscriptions s ON s.id = i.subscription_id
+      WHERE s.user_id = ${userId}
+      ORDER BY i.created_at DESC
+    `;
+    return rows.map((r) => ({
+      id: String(r.id),
+      subscriptionId: String(r.subscription_id),
+      amount: Number(r.amount),
+      currency: String(r.currency),
+      externalId: String(r.external_id),
+      createdAt: new Date(String(r.created_at)),
+    }));
+  }
+
+  async createInvoice(input: {
+    subscriptionId: string;
+    amount: number;
+    currency: string;
+    externalId: string;
+  }): Promise<InvoiceRecord> {
+    const [row] = await this.db`
+      INSERT INTO invoices (subscription_id, amount, currency, external_id)
+      VALUES (${input.subscriptionId}, ${input.amount}, ${input.currency}, ${input.externalId})
+      RETURNING *
+    `;
+    return {
+      id: String(row.id),
+      subscriptionId: String(row.subscription_id),
+      amount: Number(row.amount),
+      currency: String(row.currency),
+      externalId: String(row.external_id),
+      createdAt: new Date(String(row.created_at)),
+    };
+  }
+
+  async getDailyBacktestCount(userId: string): Promise<number> {
+    const [row] = await this.db`
+      SELECT count(*)::int AS cnt FROM audit_log
+      WHERE user_id = ${userId} AND action = 'BACKTEST_RUN' AND created_at >= date_trunc('day', now())
+    `;
+    return Number(row?.cnt ?? 0);
+  }
+
+  async incrementDailyBacktestCount(userId: string): Promise<void> {
+    await this.recordAuditLog({ userId, action: 'BACKTEST_RUN', details: {} });
+  }
+
+  async recordEquityFlow(input: {
+    userId: string;
+    accountId: string;
+    kind: 'deposit' | 'withdrawal';
+    amount: number;
+    currency: string;
+  }): Promise<void> {
+    await this.db`
+      INSERT INTO equity_flows (user_id, account_id, kind, amount, currency)
+      VALUES (${input.userId}, ${input.accountId}, ${input.kind}, ${input.amount}, ${input.currency})
+    `;
+  }
+
+  async getCumulativeNetFlows(userId: string): Promise<number> {
+    const [row] = await this.db`
+      SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount ELSE -amount END), 0)::float8 AS net
+      FROM equity_flows WHERE user_id = ${userId}
+    `;
+    return Number(row?.net ?? 0);
+  }
+
+  async listCommissionLedger(userId?: string): Promise<CommissionLedgerRecord[]> {
+    const rows = userId
+      ? await this.db`SELECT * FROM commission_ledger WHERE user_id = ${userId} ORDER BY created_at ASC`
+      : await this.db`SELECT * FROM commission_ledger ORDER BY created_at DESC LIMIT 100`;
+    return rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      invoiceId: r.invoice_id ? String(r.invoice_id) : null,
+      previousHigh: Number(r.previous_high),
+      endingEquity: Number(r.ending_equity),
+      fee: Number(r.fee),
+      periodEnd: String(r.period_end),
+      prevHash: String(r.prev_hash ?? 'GENESIS'),
+      entryHash: String(r.entry_hash ?? ''),
+      calculationInputs: (r.calculation_inputs as Record<string, unknown>) ?? {},
+      adjustmentAmount: Number(r.adjustment_amount ?? 0),
+      adjustmentReason: (r.adjustment_reason as string | null) ?? null,
+      adjustedBy: r.adjusted_by ? String(r.adjusted_by) : null,
+      approvedBy: r.approved_by ? String(r.approved_by) : null,
+      createdAt: new Date(String(r.created_at)),
+    }));
+  }
+
+  async appendCommissionEntry(input: {
+    userId: string;
+    invoiceId?: string | null;
+    previousHigh: number;
+    endingEquity: number;
+    fee: number;
+    periodEnd: string;
+    prevHash: string;
+    entryHash: string;
+    calculationInputs: Record<string, unknown>;
+  }): Promise<CommissionLedgerRecord> {
+    const [r] = await this.db`
+      INSERT INTO commission_ledger (
+        user_id, invoice_id, previous_high, ending_equity, fee, period_end, prev_hash, entry_hash, calculation_inputs
+      )
+      VALUES (
+        ${input.userId}, ${input.invoiceId ?? null}, ${input.previousHigh}, ${input.endingEquity},
+        ${input.fee}, ${input.periodEnd}, ${input.prevHash}, ${input.entryHash}, ${this.db.json(input.calculationInputs as never)}
+      )
+      RETURNING *
+    `;
+    return {
+      id: String(r.id),
+      userId: String(r.user_id),
+      invoiceId: r.invoice_id ? String(r.invoice_id) : null,
+      previousHigh: Number(r.previous_high),
+      endingEquity: Number(r.ending_equity),
+      fee: Number(r.fee),
+      periodEnd: String(r.period_end),
+      prevHash: String(r.prev_hash ?? 'GENESIS'),
+      entryHash: String(r.entry_hash ?? ''),
+      calculationInputs: (r.calculation_inputs as Record<string, unknown>) ?? {},
+      adjustmentAmount: Number(r.adjustment_amount ?? 0),
+      adjustmentReason: (r.adjustment_reason as string | null) ?? null,
+      adjustedBy: r.adjusted_by ? String(r.adjusted_by) : null,
+      approvedBy: r.approved_by ? String(r.approved_by) : null,
+      createdAt: new Date(String(r.created_at)),
+    };
+  }
+
+  async requestLedgerAdjustment(input: {
+    ledgerId: string;
+    amount: number;
+    reason: string;
+    adjustedBy: string;
+  }): Promise<CommissionLedgerRecord | null> {
+    const [r] = await this.db`
+      UPDATE commission_ledger
+      SET adjustment_amount = ${input.amount}, adjustment_reason = ${input.reason}, adjusted_by = ${input.adjustedBy}, approved_by = NULL
+      WHERE id = ${input.ledgerId}
+      RETURNING *
+    `;
+    if (!r) return null;
+    const all = await this.listCommissionLedger();
+    return all.find((x) => x.id === String(r.id)) ?? null;
+  }
+
+  async approveLedgerAdjustment(input: {
+    ledgerId: string;
+    approvedBy: string;
+  }): Promise<CommissionLedgerRecord | null> {
+    const [r] = await this.db`
+      SELECT * FROM commission_ledger WHERE id = ${input.ledgerId}
+    `;
+    if (!r || !r.adjusted_by) return null;
+    if (String(r.adjusted_by) === input.approvedBy) {
+      throw new Error('Dual approval requires a different admin user');
+    }
+    const newFee = Math.max(0, Number(r.fee) + Number(r.adjustment_amount ?? 0));
+    await this.db`
+      UPDATE commission_ledger SET approved_by = ${input.approvedBy}, fee = ${newFee} WHERE id = ${input.ledgerId}
+    `;
+    const all = await this.listCommissionLedger();
+    return all.find((x) => x.id === input.ledgerId) ?? null;
+  }
+
+  async listRebateAttributions(): Promise<RebateRecord[]> {
+    const rows = await this.db`SELECT * FROM rebate_attributions ORDER BY created_at DESC LIMIT 100`;
+    return rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      venue: String(r.venue),
+      attributionId: String(r.attribution_id),
+      estimatedRebateUsd: Number(r.estimated_rebate_usd),
+      createdAt: new Date(String(r.created_at)),
+    }));
+  }
+
+  async recordRebateAttribution(input: {
+    userId: string;
+    venue: string;
+    attributionId: string;
+    estimatedRebateUsd: number;
+  }): Promise<RebateRecord> {
+    const [r] = await this.db`
+      INSERT INTO rebate_attributions (user_id, venue, attribution_id, estimated_rebate_usd)
+      VALUES (${input.userId}, ${input.venue}, ${input.attributionId}, ${input.estimatedRebateUsd})
+      RETURNING *
+    `;
+    return {
+      id: String(r.id),
+      userId: String(r.user_id),
+      venue: String(r.venue),
+      attributionId: String(r.attribution_id),
+      estimatedRebateUsd: Number(r.estimated_rebate_usd),
+      createdAt: new Date(String(r.created_at)),
+    };
+  }
+
+  async listReconciliationEvents(): Promise<ReconciliationRecord[]> {
+    const rows = await this.db`SELECT * FROM reconciliation_events ORDER BY created_at DESC LIMIT 100`;
+    return rows.map((r) => ({
+      id: String(r.id),
+      accountId: String(r.account_id),
+      botId: r.bot_id ? String(r.bot_id) : null,
+      expectedBalance: Number(r.expected_balance),
+      actualBalance: Number(r.actual_balance),
+      status: r.status as 'ok' | 'mismatch',
+      details: (r.details as Record<string, unknown>) ?? {},
+      createdAt: new Date(String(r.created_at)),
+    }));
+  }
+
+  async recordReconciliationEvent(input: {
+    accountId: string;
+    botId?: string | null;
+    expectedBalance: number;
+    actualBalance: number;
+    status: 'ok' | 'mismatch';
+    details: Record<string, unknown>;
+  }): Promise<ReconciliationRecord> {
+    const [r] = await this.db`
+      INSERT INTO reconciliation_events (account_id, bot_id, expected_balance, actual_balance, status, details)
+      VALUES (${input.accountId}, ${input.botId ?? null}, ${input.expectedBalance}, ${input.actualBalance}, ${input.status}, ${this.db.json(input.details as never)})
+      RETURNING *
+    `;
+    return {
+      id: String(r.id),
+      accountId: String(r.account_id),
+      botId: r.bot_id ? String(r.bot_id) : null,
+      expectedBalance: Number(r.expected_balance),
+      actualBalance: Number(r.actual_balance),
+      status: r.status as 'ok' | 'mismatch',
+      details: (r.details as Record<string, unknown>) ?? {},
+      createdAt: new Date(String(r.created_at)),
+    };
+  }
+
+  async recordDataRequest(userId: string, kind: 'export' | 'delete'): Promise<void> {
+    await this.db`INSERT INTO data_requests (user_id, kind) VALUES (${userId}, ${kind})`;
   }
 }

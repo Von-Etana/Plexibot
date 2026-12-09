@@ -124,6 +124,7 @@ export default function AdminConsolePage() {
   const [adminTotp, setAdminTotp] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>(INITIAL_AUDIT);
+  const [ledgerRows, setLedgerRows] = useState(HWM_LEDGER);
   const [apiConnected, setApiConnected] = useState(false);
 
   useEffect(() => {
@@ -165,6 +166,27 @@ export default function AdminConsolePage() {
               action: a.action,
               scope: String(a.details.scope ?? a.details.targetUserId ?? 'platform'),
               reason: String(a.details.reason ?? ''),
+            })),
+          );
+        }
+        const ledRes = await apiFetch<{
+          ledger: Array<{
+            userId: string;
+            previousHigh: number;
+            endingEquity: number;
+            fee: number;
+            entryHash: string;
+          }>;
+        }>('/admin/ledger');
+        if (ledRes.ledger?.length) {
+          setLedgerRows(
+            ledRes.ledger.map((l) => ({
+              user: l.userId.slice(0, 8),
+              plan: 'Monthly',
+              prevHwm: l.previousHigh,
+              endingEquity: l.endingEquity,
+              fee: l.fee,
+              hash: l.entryHash.slice(0, 12),
             })),
           );
         }
@@ -569,7 +591,7 @@ export default function AdminConsolePage() {
                 </tr>
               </thead>
               <tbody>
-                {HWM_LEDGER.map((row) => (
+                {ledgerRows.map((row) => (
                   <tr key={row.hash}>
                     <td><strong>{row.user}</strong></td>
                     <td>{row.plan}</td>

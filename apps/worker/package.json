@@ -3,7 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "dependencies": {"@plexi/core": "workspace:*", "@plexi/risk": "workspace:*", "@plexi/strategies": "workspace:*", "@plexi/exchange": "workspace:*", "postgres": "^3"},
+  "dependencies": {
+    "@plexi/core": "workspace:*",
+    "@plexi/risk": "workspace:*",
+    "@plexi/strategies": "workspace:*",
+    "@plexi/exchange": "workspace:*",
+    "@solana/web3.js": "^1.99.0",
+    "postgres": "^3"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",

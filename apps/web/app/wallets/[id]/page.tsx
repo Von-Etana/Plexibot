@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../../../lib/api';
 import { CopyButton } from '../../../components/ui/CopyButton';
 import { ArrowUpRightIcon, LockIcon, WalletIcon } from '../../../components/ui/Icons';
+import { HowToCard, JourneyStepper } from '../../../components/ui/JourneyGuide';
 
 const SOL = 'So11111111111111111111111111111111111111112';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -123,6 +124,7 @@ export default function WalletDetailPage() {
 
   return (
     <section className="page-shell" aria-labelledby="wallet-detail-heading" style={{ maxWidth: 820, margin: '0 auto' }}>
+      <JourneyStepper activeStep={2} />
       <div className="page-header">
         <div>
           <p className="eyebrow">Managed Solana Wallet</p>
@@ -195,6 +197,18 @@ export default function WalletDetailPage() {
                 {balance?.publicKey ?? 'Address unavailable until wallet loads'}
               </code>
               {balance?.publicKey && <CopyButton value={balance.publicKey} label="Copy" />}
+            </div>
+            <HowToCard
+              title="Funding checklist"
+              steps={[
+                'Verify the network above (Devnet for practice, Mainnet for real SOL).',
+                'Send SOL to the address above and wait ~5 seconds for confirmation.',
+                'Keep at least 0.01 SOL reserved for gas, then launch your Solana bot or copy trader.',
+              ]}
+            />
+            <div className="button-row" style={{ marginBottom: 0 }}>
+              <Link href="/strategies?market=solana" className="btn btn-primary">Start Solana Bot →</Link>
+              <Link href="/strategies?mode=copy" className="btn btn-secondary">Set Up Copy Trading →</Link>
             </div>
           </div>
         )}

@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../lib/api';
 import { CheckCircleIcon, LockIcon, RocketIcon, ShieldIcon } from '../../components/ui/Icons';
 import { CopyButton } from '../../components/ui/CopyButton';
+import { JourneyStepper } from '../../components/ui/JourneyGuide';
 
 const QUESTIONS = [
   {
@@ -213,7 +214,8 @@ export default function OnboardingPage() {
   ];
 
   return (
-    <section className="page-shell" aria-labelledby="onb-heading" style={{ maxWidth: 780, margin: '0 auto' }}>
+    <section className="page-shell" aria-labelledby="onb-heading" style={{ maxWidth: 820, margin: '0 auto' }}>
+      <JourneyStepper activeStep={1} />
       <div className="page-header">
         <div>
           <p className="eyebrow">Step {step + 1} of {WIZARD_STEPS.length}</p>
@@ -512,29 +514,68 @@ export default function OnboardingPage() {
         </div>
       )}
 
-      {/* STEP 4: Ready to Launch */}
+      {/* STEP 4: Choose Your Trading Path */}
       {step === 4 && (
-        <div className="bento-card-yellow">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.65rem' }}>
-            <span className="yellow-icon-orb"><RocketIcon size={18} /></span>
-            <div>
-              <p className="eyebrow">Step 5 · Ready</p>
-              <h2 className="card-title" style={{ color: '#090a0c' }}>Your Paper Terminal Is Ready</h2>
+        <div className="page-shell" style={{ gap: '1rem' }}>
+          <div className="bento-card-yellow">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '0.65rem' }}>
+              <span className="yellow-icon-orb"><RocketIcon size={18} /></span>
+              <div>
+                <p className="eyebrow">Step 5 · Choose Your Path</p>
+                <h2 className="card-title" style={{ color: '#090a0c' }}>What would you like to trade first?</h2>
+              </div>
             </div>
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'rgba(9,10,12,0.82)' }}>
+              Pick a track below. Plexi will guide you through funding or connecting an account and launching your first strategy in Practice Mode.
+            </p>
           </div>
-          <p style={{ margin: '0 0 1.25rem', fontSize: '0.9rem', color: 'rgba(9,10,12,0.82)' }}>
-            Start exploring strategies in zero-risk Paper Mode, connect a trade-only sandbox exchange, or monitor your portfolio from the mobile dashboard.
-          </p>
-          <div className="button-row" style={{ marginBottom: 0 }}>
-            <Link href="/dashboard" className="btn badge-dark" style={{ background: '#0b0c0e', color: '#f4df56' }}>
-              <CheckCircleIcon size={16} />
-              <span>Open Dashboard</span>
+
+          <div className="grid">
+            <Link href="/strategies?market=crypto" className="select-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>1. Crypto Bots</strong>
+                <span className="badge">Paper / Bybit / OKX</span>
+              </div>
+              <span className="muted" style={{ fontSize: '0.78rem' }}>
+                Trade BTC, ETH, and major pairs with automated breakout, trend, or capped DCA bots.
+              </span>
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent)', marginTop: '0.3rem' }}>
+                Explore Crypto Bots →
+              </span>
             </Link>
-            <Link href="/strategies" className="btn btn-white">
-              Configure First Bot
+
+            <Link href="/strategies?market=forex" className="select-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>2. Forex Strategies</strong>
+                <span className="badge">Paper Ready</span>
+              </div>
+              <span className="muted" style={{ fontSize: '0.78rem' }}>
+                Run disciplined trend &amp; reversal strategies (CEZLSMA, LRCUTB, BBRSI, 2MAAOS) with ATR stops.
+              </span>
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent)', marginTop: '0.3rem' }}>
+                Explore Forex Bots →
+              </span>
             </Link>
-            <Link href="/exchanges" className="btn btn-white">
-              Connect Exchange
+
+            <Link href="/wallets?guided=1" className="select-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>3. Solana &amp; Copy Trading</strong>
+                <span className="badge badge-warning">Jupiter DEX</span>
+              </div>
+              <span className="muted" style={{ fontSize: '0.78rem' }}>
+                Create and fund a managed Solana wallet to run DEX bots or copy top traders with strict caps.
+              </span>
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent)', marginTop: '0.3rem' }}>
+                Set Up Solana Wallet →
+              </span>
+            </Link>
+          </div>
+
+          <div className="button-row" style={{ marginBottom: 0, justifyContent: 'space-between' }}>
+            <button type="button" className="btn" onClick={() => setStep(3)}>← Back</button>
+            <Link href="/dashboard" className="btn btn-secondary">
+              <CheckCircleIcon size={15} />
+              <span>Go to Home Dashboard</span>
             </Link>
           </div>
         </div>

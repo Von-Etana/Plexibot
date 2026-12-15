@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../lib/api';
 import { ExchangeIcon, ShieldIcon } from '../../components/ui/Icons';
+import { HowToCard, JourneyStepper } from '../../components/ui/JourneyGuide';
 
 interface ExchangeAccount {
   id: string;
@@ -71,8 +72,23 @@ export default function ExchangesPage() {
     }
   }
 
+  const venueSteps =
+    venue === 'solana_jupiter'
+      ? [
+          'Copy your Solana wallet Base58 public key (or create a managed wallet in Wallets).',
+          'Paste the public key below and label your account.',
+          'Click "Validate & Encrypt Key", then head to Strategies to launch a Solana bot.',
+        ]
+      : [
+          `Log in to ${venue === 'bybit' ? 'Bybit Testnet' : 'OKX Demo'} and open API Management.`,
+          'Create a new API key with Spot / Contract Trading enabled.',
+          'Leave Withdrawals UNCHECKED — Plexi automatically rejects any key that allows withdrawals.',
+          'Paste your API Key & Secret below to encrypt it in the AES-256-GCM vault.',
+        ];
+
   return (
     <section className="page-shell" aria-labelledby="ex-heading">
+      <JourneyStepper activeStep={2} />
       <div className="page-header">
         <div>
           <p className="eyebrow">Non-Custodial Connections</p>
@@ -84,6 +100,12 @@ export default function ExchangesPage() {
           <span className="badge">AES-256-GCM Vault</span>
         </div>
       </div>
+
+      <HowToCard
+        title={`How to connect ${venue === 'bybit' ? 'Bybit Sandbox' : venue === 'okx' ? 'OKX Demo' : 'Solana · Jupiter'}`}
+        steps={venueSteps}
+        tip="You don't need an exchange key to practice — every new account already includes a simulated Practice account."
+      />
 
       {error && <div className="alert alert-danger" role="alert"><span>{error}</span></div>}
       {message && <div className="alert" role="status"><span>{message}</span></div>}

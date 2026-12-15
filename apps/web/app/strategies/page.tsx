@@ -8,6 +8,7 @@ import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
 import { BotIcon, ChartIcon, WalletIcon } from '../../components/ui/Icons';
 import { useUiMode } from '../../components/ui/UiModeContext';
 import { InfoTip } from '../../components/ui/InfoTip';
+import { HowToCard, JourneyStepper } from '../../components/ui/JourneyGuide';
 
 interface StrategyInfo {
   id: string;
@@ -143,11 +144,25 @@ export default function StrategiesPage() {
     const params = new URLSearchParams(window.location.search);
     const incomingWallet = params.get('copyWallet') ?? '';
     const requestedMode = params.get('mode');
+    const requestedMarket = params.get('market');
     if (incomingWallet) {
       setCopyWallet(incomingWallet);
       setMode('copy');
     } else if (requestedMode === 'copy' || requestedMode === 'studio' || requestedMode === 'autopilot') {
       setMode(requestedMode);
+    }
+    if (requestedMarket === 'crypto' || requestedMarket === 'forex' || requestedMarket === 'solana') {
+      setCategory(requestedMarket);
+      const firstSlug =
+        requestedMarket === 'forex'
+          ? 'cezlsma'
+          : requestedMarket === 'solana'
+            ? 'meme_momentum'
+            : 'donchian';
+      setSelectedSlug(firstSlug);
+      const next = { ...(DEFAULT_PARAMS[firstSlug] ?? {}) };
+      setParamValues(next);
+      setParamsJson(JSON.stringify(next, null, 2));
     }
     void (async () => {
       try {
@@ -280,8 +295,40 @@ export default function StrategiesPage() {
     (s) => category === 'all' || (STRATEGY_META[s.slug]?.category ?? 'crypto') === category,
   );
 
+  const marketGuide =
+    category === 'forex'
+      ? {
+          title: 'How Forex Bots Work (CEZLSMA, LRCUTB, BBRSI, 2MAAOS)',
+          steps: [
+            'Pick one of the 4 trend or reversal strategies below — each includes an automatic ATR stop-loss.',
+            'Select your Practice account (or connected sandbox account) and a 1h or 4h timeframe.',
+            'Click "Run Backtest" to preview historical behavior, then click "Launch & Start Bot".',
+          ],
+          tip: 'All Forex strategies scale out 50% at +1R and trail stops to breakeven automatically.',
+        }
+      : category === 'solana'
+        ? {
+            title: 'How Solana DEX Bots Work (Jupiter)',
+            steps: [
+              'Make sure you created and funded a Managed Solana Wallet under Wallets (keep ≥ 0.01 SOL for gas).',
+              'Choose Solana Meme Breakout or Sniper Pullback below.',
+              'Every trade runs automatic mint/freeze authority and ≥ $25k liquidity checks before routing on Jupiter.',
+            ],
+            tip: 'Prefer mirroring top traders instead? Switch to the "Copy Trading Bot" tab above.',
+          }
+        : {
+            title: 'How Crypto Bots Work (30-sec guide)',
+            steps: [
+              'Pick a strategy below — Donchian Breakout and EMA Trend are great starting points for beginners.',
+              'Select your Practice account (no real funds) or a connected Bybit/OKX trade-only sandbox account.',
+              'Choose a timeframe (1h is balanced) and click "Launch & Start Bot" — you can pause anytime.',
+            ],
+            tip: 'Your daily safety limit from Safety Limits automatically protects every bot you run.',
+          };
+
   return (
     <section className="page-shell" aria-labelledby="strat-heading">
+      <JourneyStepper activeStep={3} />
       <div className="page-header">
         <div>
           <p className="eyebrow">Automation Studio</p>
@@ -305,7 +352,18 @@ export default function StrategiesPage() {
       {message && <div className="alert" role="status"><span>{message}</span></div>}
 
       {mode === 'copy' ? (
-        <div className="grid">
+        <>
+          <HowToCard
+            title="How Copy Trading Bots Work (4 steps)"
+            steps={[
+              'Create and fund a Managed Solana Wallet (leave at least 0.01 SOL for network fees).',
+              'Paste a Solana trader wallet address below (or pick one from Top Traders).',
+              'Pick a starter cap preset (Cautious, Balanced, or Active) to limit spending per trade and per day.',
+              'Save your bot (it starts Paused), review the card on the right, and click Resume when ready.',
+            ]}
+            tip="Every mirrored token automatically passes mint/freeze authority and liquidity checks before swapping."
+          />
+          <div className="grid">
           {/* Left: Create Copy Trading Bot */}
           <form onSubmit={createCopyTrade} className="bento-card">
             <div className="card-header">
@@ -348,6 +406,51 @@ export default function StrategiesPage() {
                 placeholder="Solana wallet public key"
                 onChange={(e) => setCopyWallet(e.target.value)}
               />
+            </div>
+
+            <div className="field">
+              <label>Quick Starter Cap Presets</label>
+              <div className="chip-row" role="group" aria-label="Copy trading cap presets">
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setSizingMode('fixed');
+                    setSizingValue('15');
+                    setCopyAmount('15');
+                    setCopyDaily('50');
+                    setSlippageBps(100);
+                  }}
+                >
+                  Cautious ($15/trade · $50/day)
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setSizingMode('fixed');
+                    setSizingValue('25');
+                    setCopyAmount('25');
+                    setCopyDaily('100');
+                    setSlippageBps(150);
+                  }}
+                >
+                  Balanced ($25/trade · $100/day)
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setSizingMode('fixed');
+                    setSizingValue('50');
+                    setCopyAmount('50');
+                    setCopyDaily('250');
+                    setSlippageBps(150);
+                  }}
+                >
+                  Active ($50/trade · $250/day)
+                </button>
+              </div>
             </div>
 
             <div className="field">
@@ -542,8 +645,14 @@ export default function StrategiesPage() {
             )}
           </div>
         </div>
+        </>
       ) : (
         <>
+          <HowToCard
+            title={marketGuide.title}
+            steps={marketGuide.steps}
+            tip={marketGuide.tip}
+          />
           {/* Visual Strategy Marketplace Picker */}
           <div className="bento-card">
             <div className="section-heading">
@@ -671,9 +780,19 @@ export default function StrategiesPage() {
                 </div>
               )}
 
-              <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem' }}>
+              <div className="fee-breakdown" aria-label="Pre-launch readiness checklist">
+                <span className="muted">1. Strategy</span><strong>{selectedSlug} ✓</strong>
+                <span className="muted">2. Account</span><strong>{accountId ? 'Ready ✓' : 'Sign in required'}</strong>
+                <span className="muted">3. Timeframe</span><strong>{timeframe} ✓</strong>
+                <span className="muted">4. Safety Gates</span><strong style={{ color: 'var(--success)' }}>Stop-loss &amp; daily cap active ✓</strong>
+              </div>
+
+              <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.25rem' }}>
                 Launch &amp; Start Bot
               </button>
+              <p className="muted" style={{ fontSize: '0.75rem', marginTop: '0.5rem', textAlign: 'center' }}>
+                Starts automatically on the next closed candle. You can pause or stop anytime from Home.
+              </p>
             </form>
 
             {/* Visual Backtest Scorecard */}

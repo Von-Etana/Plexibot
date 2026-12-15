@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { MiniSparkline } from '../../components/ui/Charts';
 import { ArrowUpRightIcon, WalletIcon } from '../../components/ui/Icons';
+import { HowToCard, JourneyStepper } from '../../components/ui/JourneyGuide';
 
 type Wallet = { id: string; label: string; publicKey?: string; venue: string; mode: string };
 type Tx = { id: string; kind: string; status: string; amountAtomic: string; signature?: string | null; createdAt: string };
@@ -90,17 +91,42 @@ export default function WalletsPage() {
 
   return (
     <section className="page-shell" aria-labelledby="wallets-heading">
+      <JourneyStepper activeStep={2} />
       <div className="page-header">
         <div>
-          <p className="eyebrow">Solana Custody &amp; Swaps</p>
-          <h1 id="wallets-heading">Wallets &amp; Activity</h1>
-          <p className="muted">Create a managed wallet, route swaps through Jupiter, and track every on-chain operation.</p>
+          <p className="eyebrow">Solana Custody &amp; Funding</p>
+          <h1 id="wallets-heading">Wallets &amp; Funding</h1>
+          <p className="muted">Create a managed wallet, fund it with SOL, and launch Solana bots or copy trading.</p>
         </div>
         <button type="button" className="btn btn-primary" onClick={createWallet}>
           <WalletIcon size={16} />
           <span>Create Managed Wallet</span>
         </button>
       </div>
+
+      <HowToCard
+        title="How to fund your Solana wallet (3 steps)"
+        steps={[
+          'Click "Create Managed Wallet" above to generate your dedicated Solana address.',
+          'Open your wallet, copy its address, and send SOL from Phantom, Coinbase, or any exchange.',
+          'Once funded, click "Start Solana Bot" or "Set Up Copy Trading" below to begin.',
+        ]}
+        tip="Always leave at least 0.01 SOL in your wallet to cover Solana network fees."
+      />
+
+      {wallets.length > 0 && (
+        <div className="notice" role="status" style={{ marginBottom: 0 }}>
+          <span><strong>Wallet ready!</strong> Next step: launch a Solana strategy or set up a Copy Trading Bot.</span>
+          <div className="button-row" style={{ marginBottom: 0 }}>
+            <Link href="/strategies?market=solana" className="btn btn-primary" style={{ minHeight: '2.1rem' }}>
+              Start Solana Bot →
+            </Link>
+            <Link href="/strategies?mode=copy" className="btn btn-secondary" style={{ minHeight: '2.1rem' }}>
+              Copy Trading Bot →
+            </Link>
+          </div>
+        </div>
+      )}
 
       {message && (
         <div className="notice" role="status">

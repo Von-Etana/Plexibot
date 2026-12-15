@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
+import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
+import { ShieldIcon } from '../../components/ui/Icons';
 
 interface PlanDef {
   id: 'free' | 'starter' | 'pro' | 'elite';
@@ -67,40 +69,49 @@ export default function BillingPage() {
   const [currency, setCurrency] = useState<'USD' | 'EUR' | 'NGN'>('USD');
   const [provider, setProvider] = useState<'stripe' | 'paystack'>('stripe');
   const [activePlan, setActivePlan] = useState<string>('free');
+  const [pendingPlan, setPendingPlan] = useState<string | null>(null);
   const [ledger, setLedger] = useState<CommissionRow[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [billingLoaded, setBillingLoaded] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
         const pRes = await apiFetch<{ plans: PlanDef[] }>('/billing/plans');
         if (pRes.plans?.length) setPlans(pRes.plans);
-        const sRes = await apiFetch<{ effectivePlan: string }>('/billing/subscription');
+        const sRes = await apiFetch<{ effectivePlan: string; pendingSubscription: { plan: string } | null }>('/billing/subscription');
         setActivePlan(sRes.effectivePlan);
+        setPendingPlan(sRes.pendingSubscription?.plan ?? null);
+        setBillingLoaded(true);
         const cRes = await apiFetch<{ ledger: CommissionRow[] }>('/billing/commission-breakdown');
         setLedger(cRes.ledger);
-      } catch {
-        // Preview mode if not signed in
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Billing status unavailable.');
       }
     })();
   }, []);
 
   async function subscribe(planId: 'starter' | 'pro' | 'elite') {
+    if (!billingLoaded) return setError('Load your billing status before starting checkout.');
     setError(null);
     setNotice(null);
     try {
-      const res = await apiFetch<{ checkout: { externalId: string; amount: number; currency: string } }>(
-        '/billing/checkout',
+      const changing = activePlan !== 'free';
+      const res = await apiFetch<{ checkout?: { checkoutUrl: string; externalId: string; amount: number; currency: string }; subscription?: { plan: string } }>(
+        changing ? '/billing/change-plan' : '/billing/checkout',
         {
           method: 'POST',
-          body: JSON.stringify({ plan: planId, currency, provider }),
+          body: JSON.stringify(changing ? { plan: planId } : { plan: planId, currency, provider }),
         },
       );
-      setActivePlan(planId);
-      setNotice(
-        `Subscribed to ${planId} monthly (${res.checkout.amount} ${res.checkout.currency}/mo via ${provider}).`,
-      );
+      if (res.checkout?.checkoutUrl) {
+        setNotice('Redirecting to checkout. Your plan activates after payment is confirmed.');
+        window.location.assign(res.checkout.checkoutUrl);
+      } else {
+        setNotice('Plan change requested. Your billing status will update after provider confirmation.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout failed');
     }
@@ -116,141 +127,182 @@ export default function BillingPage() {
     }
   }
 
+  async function cancelSubscription() {
+    setError(null);
+    try {
+      await apiFetch('/billing/cancel', { method: 'POST' });
+      setNotice('Renewal canceled. Your current plan remains available until the paid period ends.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Cancellation failed'); }
+  }
+
   return (
-    <section aria-labelledby="billing-heading">
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          marginBottom: '1rem',
-        }}
-      >
+    <section className="page-shell" aria-labelledby="billing-heading">
+      <div className="page-header">
         <div>
-          <h1 id="billing-heading" className="font-display" style={{ margin: 0, fontSize: '1.6rem' }}>
-            Monthly Subscriptions &amp; HWM Commission
-          </h1>
-          <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-            Active plan: <span className="badge badge-success">{activePlan.toUpperCase()}</span> · Deposit-neutral High-Water-Mark performance fees
+          <p className="eyebrow">Subscriptions &amp; Performance Fees</p>
+          <h1 id="billing-heading">Monthly Plans &amp; HWM Commission</h1>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', marginTop: '0.25rem' }}>
+            <span className="badge badge-success">
+              Plan: {billingLoaded ? activePlan.toUpperCase() : 'UNAVAILABLE'}
+            </span>
+            {pendingPlan && <span className="badge badge-warning">{pendingPlan.toUpperCase()} pending</span>}
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <select
-            aria-label="Billing currency"
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as 'USD' | 'EUR' | 'NGN')}
-            className="btn"
-          >
-            <option value="USD">USD ($)</option>
-            <option value="EUR">EUR (€)</option>
-            <option value="NGN">NGN (₦)</option>
-          </select>
-          <select
-            aria-label="Payment provider"
-            value={provider}
-            onChange={(e) => setProvider(e.target.value as 'stripe' | 'paystack')}
-            className="btn"
-          >
-            <option value="stripe">Stripe (Cards)</option>
-            <option value="paystack">Paystack (Local / Cards)</option>
-          </select>
-        </div>
-      </div>
-
-      {error && (
-        <div className="alert alert-danger" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="alert" role="status">
-          {notice}
-        </div>
-      )}
-
-      <div className="grid" style={{ marginBottom: '1.25rem' }}>
-        {plans.map((p) => (
-          <div key={p.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.85rem' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong className="font-display" style={{ fontSize: '1.1rem' }}>{p.name}</strong>
-                {activePlan === p.id && <span className="badge badge-success">Current</span>}
-              </div>
-              <div className="kpi-value" style={{ marginTop: '0.5rem' }}>
-                {p.monthlyPrice[currency].toLocaleString()} {currency}
-                <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>/mo</span>
-              </div>
-              <ul style={{ paddingLeft: '1.1rem', margin: '0.75rem 0 0', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                <li>Max bots: {p.entitlements.maxBots}</li>
-                <li>Max exchanges: {p.entitlements.maxExchanges}</li>
-                <li>Backtests/day: {p.entitlements.dailyBacktestQuota}</li>
-                <li>HWM Commission: {(p.commissionRate * 100).toFixed(0)}% on new profit</li>
-              </ul>
-            </div>
-
-            {p.id !== 'free' && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => subscribe(p.id as 'starter' | 'pro' | 'elite')}
-              >
-                Subscribe Monthly
+        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="pill-tabs" role="group" aria-label="Billing currency">
+            {(['USD', 'EUR', 'NGN'] as const).map((c) => (
+              <button key={c} type="button" className={`pill-tab${currency === c ? ' active' : ''}`} onClick={() => setCurrency(c)}>
+                {c}
               </button>
-            )}
+            ))}
           </div>
-        ))}
+          <div className="pill-tabs" role="group" aria-label="Payment provider">
+            <button type="button" className={`pill-tab${provider === 'stripe' ? ' active' : ''}`} onClick={() => setProvider('stripe')}>
+              Stripe
+            </button>
+            <button type="button" className={`pill-tab${provider === 'paystack' ? ' active' : ''}`} onClick={() => setProvider('paystack')}>
+              Paystack
+            </button>
+          </div>
+          {activePlan !== 'free' && (
+            <button type="button" className="btn btn-secondary" onClick={() => setConfirmCancelOpen(true)}>
+              Cancel renewal
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="card" style={{ marginBottom: '1rem' }}>
-        <div className="card-header">
-          <h2 className="card-title">Transparent HWM Commission Breakdown</h2>
-          <span className="badge">Deposits &amp; Withdrawals Excluded</span>
+      {error && <div className="alert alert-danger" role="alert"><span>{error}</span></div>}
+      {notice && <div className="alert" role="status"><span>{notice}</span></div>}
+
+      <div className="grid">
+        {plans.map((p) => {
+          const isPro = p.id === 'pro';
+          const isCurrent = activePlan === p.id;
+          return (
+            <article
+              key={p.id}
+              className="bento-card"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: '0.9rem',
+                borderColor: isPro ? 'var(--accent)' : undefined,
+                boxShadow: isPro ? '0 0 0 1px rgba(244, 223, 86, 0.28)' : undefined,
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                  <strong className="font-display" style={{ fontSize: '1.12rem' }}>{p.name}</strong>
+                  {isCurrent ? (
+                    <span className="badge badge-success">Current</span>
+                  ) : isPro ? (
+                    <span className="badge badge-warning">Most Popular</span>
+                  ) : null}
+                </div>
+                <div className="kpi-value" style={{ marginTop: '0.55rem' }}>
+                  {p.monthlyPrice[currency].toLocaleString()} {currency}
+                  <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>/mo</span>
+                </div>
+                <div style={{ display: 'grid', gap: '0.4rem', marginTop: '0.85rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  <div>✓ Up to <strong>{p.entitlements.maxBots}</strong> active bots</div>
+                  <div>✓ Up to <strong>{p.entitlements.maxExchanges}</strong> connected exchanges</div>
+                  <div>✓ <strong>{p.entitlements.dailyBacktestQuota}</strong> backtests / day</div>
+                  <div>✓ <strong>{(p.commissionRate * 100).toFixed(0)}%</strong> HWM fee on new profit only</div>
+                </div>
+              </div>
+
+              {p.id !== 'free' && (
+                <button
+                  type="button"
+                  className={`btn ${isPro ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ width: '100%' }}
+                  onClick={() => subscribe(p.id as 'starter' | 'pro' | 'elite')}
+                >
+                  {activePlan === 'free' ? 'Subscribe Monthly' : isCurrent ? 'Current Plan' : 'Switch Plan'}
+                </button>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      <div className="bento-card">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Deposit &amp; Withdrawal Neutral</p>
+            <h2 className="card-title">High-Water-Mark Commission Ledger</h2>
+          </div>
+          <span className="badge badge-success"><ShieldIcon size={13} /> $0 Fee on Losses or Deposits</span>
         </div>
+
         {ledger.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-            No monthly commission entries yet. You are never charged on losses or deposits.
+          <p className="muted">
+            No monthly commission entries yet. You are only charged when net trading profit exceeds your previous high-water mark.
           </p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Period End</th>
-                  <th>Prev HWM</th>
-                  <th>Ending Equity</th>
-                  <th>Fee</th>
-                  <th>Entry Hash</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ledger.map((row) => (
-                  <tr key={row.id}>
-                    <td className="tabular">{row.periodEnd}</td>
-                    <td className="tabular">${row.previousHigh.toFixed(2)}</td>
-                    <td className="tabular">${row.endingEquity.toFixed(2)}</td>
-                    <td className="tabular">${row.fee.toFixed(2)}</td>
-                    <td className="font-mono" style={{ fontSize: '0.78rem' }}>{row.entryHash.slice(0, 14)}…</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="table-wrap desktop-table-only">
+              <table>
+                <thead>
+                  <tr><th>Period End</th><th>Prev HWM</th><th>Ending Equity</th><th>Fee</th><th>SHA-256 Hash</th></tr>
+                </thead>
+                <tbody>
+                  {ledger.map((row) => (
+                    <tr key={row.id}>
+                      <td className="tabular">{row.periodEnd}</td>
+                      <td className="tabular">${row.previousHigh.toFixed(2)}</td>
+                      <td className="tabular">${row.endingEquity.toFixed(2)}</td>
+                      <td className="tabular" style={{ color: 'var(--accent)', fontWeight: 700 }}>${row.fee.toFixed(2)}</td>
+                      <td className="font-mono" style={{ fontSize: '0.78rem' }}>{row.entryHash.slice(0, 14)}…</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="tx-bento-grid mobile-cards-only">
+              {ledger.map((row) => (
+                <div key={row.id} className="tx-bento-tile">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong className="tabular">{row.periodEnd}</strong>
+                    <span className="badge badge-warning tabular">${row.fee.toFixed(2)}</span>
+                  </div>
+                  <div className="muted" style={{ fontSize: '0.75rem' }}>
+                    HWM ${row.previousHigh.toFixed(0)} → ${row.endingEquity.toFixed(0)}
+                  </div>
+                  <code className="tabular" style={{ fontSize: '0.7rem' }}>{row.entryHash.slice(0, 12)}…</code>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Privacy &amp; Data Rights</h2>
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn" onClick={exportData}>
+      <div className="bento-card">
+        <div className="section-heading" style={{ marginBottom: 0 }}>
+          <div>
+            <h2 className="card-title">Privacy &amp; Data Rights</h2>
+            <p className="muted">Download a machine-readable export of your account, trades, and ledger history.</p>
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={exportData}>
             Request Account Data Export
           </button>
         </div>
       </div>
+
+      <ConfirmSheet
+        open={confirmCancelOpen}
+        title="Cancel Monthly Renewal?"
+        description="Your current plan entitlements remain active until the end of this billing period, then safely downgrade to Free (Paper Only)."
+        confirmLabel="Confirm Cancellation"
+        onCancel={() => setConfirmCancelOpen(false)}
+        onConfirm={async () => {
+          await cancelSubscription();
+          setConfirmCancelOpen(false);
+        }}
+      />
     </section>
   );
 }

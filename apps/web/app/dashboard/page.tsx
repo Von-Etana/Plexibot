@@ -1,739 +1,639 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { apiFetch, getToken, setToken } from '../../lib/api';
+import { EquityAreaChart, MiniSparkline } from '../../components/ui/Charts';
+import { ArrowDownLeftIcon, ArrowUpRightIcon, BotIcon, RocketIcon, WalletIcon } from '../../components/ui/Icons';
+import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
 
-interface DashboardData {
-  summary: {
-    equity: number;
-    dailyPnl: number;
-    openPositions: number;
-    runningBots: number;
-  };
-  bots: Array<{
-    id: string;
-    strategySlug: string;
-    strategyName: string;
-    mode: string;
-    venue: string;
-    timeframe: string;
-    status: 'running' | 'paused';
-  }>;
-  positions: Array<{
-    id: string;
-    symbol: string;
-    side: string;
-    quantity: number;
-    entryPrice: number;
-    stopPrice: number;
-    partialClosed?: boolean;
-  }>;
-  fills: Array<{
-    id: string;
-    symbol: string;
-    side: string;
-    quantity: number;
-    price: number;
-    createdAt: string;
-  }>;
+type DashboardData = {
+  summary: { equity: number; dailyPnl: number; openPositions: number; runningBots: number };
+  bots: Array<{ id: string; strategyName: string; mode: string; venue: string; timeframe: string; status: 'running' | 'paused' }>;
+  positions: Array<{ id: string; symbol: string; side: string; quantity: number; entryPrice: number; stopPrice: number; partialClosed?: boolean }>;
+  fills: Array<{ id: string; symbol: string; side: string; quantity: number; price: number; createdAt: string }>;
   equityCurve: Array<{ equity: number; createdAt: string }>;
-}
-
-const DEMO_DASHBOARD: DashboardData = {
-  summary: {
-    equity: 48708.09,
-    dailyPnl: 1284.52,
-    openPositions: 3,
-    runningBots: 3,
-  },
-  bots: [
-    {
-      id: 'demo-1',
-      strategySlug: 'donchian',
-      strategyName: 'Donchian breakout',
-      mode: 'paper',
-      venue: 'bybit',
-      timeframe: '1h',
-      status: 'running',
-    },
-    {
-      id: 'demo-2',
-      strategySlug: 'trend',
-      strategyName: 'EMA trend following',
-      mode: 'paper',
-      venue: 'okx',
-      timeframe: '15m',
-      status: 'running',
-    },
-    {
-      id: 'demo-3',
-      strategySlug: 'mean_reversion',
-      strategyName: 'Mean reversion',
-      mode: 'paper',
-      venue: 'simulated',
-      timeframe: '4h',
-      status: 'running',
-    },
-    {
-      id: 'demo-4',
-      strategySlug: 'grid',
-      strategyName: 'Capped grid / DCA',
-      mode: 'paper',
-      venue: 'bybit',
-      timeframe: '1h',
-      status: 'paused',
-    },
-  ],
-  positions: [
-    {
-      id: 'pos-1',
-      symbol: 'BTC/USD',
-      side: 'long',
-      quantity: 0.24,
-      entryPrice: 95180.0,
-      stopPrice: 95210.0,
-      partialClosed: true,
-    },
-    {
-      id: 'pos-2',
-      symbol: 'ETH/USD',
-      side: 'long',
-      quantity: 3.5,
-      entryPrice: 3542.5,
-      stopPrice: 3480.0,
-      partialClosed: false,
-    },
-    {
-      id: 'pos-3',
-      symbol: 'SOL/USD',
-      side: 'short',
-      quantity: 28.0,
-      entryPrice: 239.4,
-      stopPrice: 244.1,
-      partialClosed: false,
-    },
-  ],
-  fills: [
-    {
-      id: 'f-1',
-      symbol: 'BTC/USD',
-      side: 'sell',
-      quantity: 0.12,
-      price: 97410.0,
-      createdAt: '2026-12-07T16:12:00Z',
-    },
-    {
-      id: 'f-2',
-      symbol: 'ETH/USD',
-      side: 'buy',
-      quantity: 3.5,
-      price: 3542.5,
-      createdAt: '2026-12-07T15:40:00Z',
-    },
-    {
-      id: 'f-3',
-      symbol: 'BTC/USD',
-      side: 'buy',
-      quantity: 0.36,
-      price: 95180.0,
-      createdAt: '2026-12-07T13:05:00Z',
-    },
-  ],
-  equityCurve: [
-    { equity: 44120, createdAt: '00:00' },
-    { equity: 44650, createdAt: '03:00' },
-    { equity: 44380, createdAt: '06:00' },
-    { equity: 45490, createdAt: '09:00' },
-    { equity: 46120, createdAt: '12:00' },
-    { equity: 46980, createdAt: '15:00' },
-    { equity: 47423, createdAt: '18:00' },
-    { equity: 48708, createdAt: '21:00' },
-  ],
 };
 
-const ORDERBOOK_ASKS = [
-  { price: '97,448.00', size: '1.842', pct: 84 },
-  { price: '97,441.50', size: '0.920', pct: 52 },
-  { price: '97,436.00', size: '1.310', pct: 68 },
-  { price: '97,429.50', size: '0.485', pct: 32 },
-];
+const TIMEFRAMES = ['1H', '1D', '1W', '1M', 'ALL'] as const;
 
-const ORDERBOOK_BIDS = [
-  { price: '97,420.50', size: '0.640', pct: 40 },
-  { price: '97,414.00', size: '1.520', pct: 76 },
-  { price: '97,408.50', size: '2.105', pct: 92 },
-  { price: '97,401.00', size: '1.080', pct: 58 },
-];
+function splitMoney(value: number) {
+  const formatted = Math.abs(value).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const [whole, cents] = formatted.split('.');
+  return { sign: value < 0 ? '-' : '', whole: `$${whole}`, cents: `.${cents}` };
+}
+
+const money = (value: number) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 export default function UserDashboardPage() {
   const [token, setAuthToken] = useState<string | null>(null);
-  const [demoMode, setDemoMode] = useState(true);
-  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [pair, setPair] = useState<'BTC/USD' | 'ETH/USD' | 'SOL/USD'>('BTC/USD');
-  const [tf, setTf] = useState<'1m' | '15m' | '1h' | '4h' | '1D'>('1h');
-  const [dashboard, setDashboard] = useState<DashboardData>(DEMO_DASHBOARD);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>('1D');
+  const [botFilter, setBotFilter] = useState<'all' | 'running' | 'paused'>('all');
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
 
   const loadDashboard = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<DashboardData>('/dashboard');
-      setDashboard(data);
-      setDemoMode(false);
+      setDashboard(await apiFetch<DashboardData>('/dashboard'));
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `${err.message} — showing interactive paper demo data.`
-          : 'API offline — showing interactive paper demo data.',
-      );
-      setDashboard(DEMO_DASHBOARD);
-      setDemoMode(true);
+      setDashboard(null);
+      setError(err instanceof Error ? err.message : 'Unable to load your dashboard.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const t = getToken();
-    setAuthToken(t);
-    if (t) void loadDashboard();
+    const saved = getToken();
+    setAuthToken(saved);
+    if (saved) void loadDashboard();
+    else setLoading(false);
   }, [loadDashboard]);
 
-  async function handleAuth(e: FormEvent) {
-    e.preventDefault();
+  async function handleAuth(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
     setError(null);
     try {
-      const path = authMode === 'login' ? '/auth/login' : '/auth/register';
-      const data = await apiFetch<{ sessionToken: string }>(path, {
-        method: 'POST',
-        body: JSON.stringify({
-          email,
-          password,
-          ...(totpCode ? { totpCode } : {}),
-        }),
-      });
-      setToken(data.sessionToken);
-      setAuthToken(data.sessionToken);
-      setShowAuthModal(false);
+      const result = await apiFetch<{ sessionToken: string }>(
+        authMode === 'login' ? '/auth/login' : '/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, password, ...(totpCode ? { totpCode } : {}) }),
+        },
+      );
+      setToken(result.sessionToken);
+      setAuthToken(result.sessionToken);
+      if (authMode === 'register') {
+        setNotice('Account created! Complete your 2-minute onboarding wizard to unlock all risk presets.');
+      }
       await loadDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function toggleBot(botId: string, current: 'running' | 'paused') {
-    const next = current === 'running' ? 'paused' : 'running';
-    if (demoMode) {
-      setDashboard((prev) => {
-        const bots = prev.bots.map((b) =>
-          b.id === botId ? { ...b, status: next as 'running' | 'paused' } : b,
-        );
-        return {
-          ...prev,
-          bots,
-          summary: {
-            ...prev.summary,
-            runningBots: bots.filter((b) => b.status === 'running').length,
-          },
-        };
-      });
-      setNotice(`Bot ${botId} set to ${next}.`);
-      return;
-    }
+  async function toggleBot(id: string, status: 'running' | 'paused') {
+    setBusy(true);
+    setError(null);
     try {
-      await apiFetch(`/bots/${botId}/status`, {
+      await apiFetch(`/bots/${id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: next }),
+        body: JSON.stringify({ status: status === 'running' ? 'paused' : 'running' }),
       });
       await loadDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update bot');
+      setError(err instanceof Error ? err.message : 'Unable to update this bot.');
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function triggerKillSwitch() {
-    if (demoMode) {
-      setDashboard((prev) => ({
-        ...prev,
-        bots: prev.bots.map((b) => ({ ...b, status: 'paused' })),
-        summary: { ...prev.summary, runningBots: 0 },
-      }));
-      setNotice('Emergency Kill Switch engaged — all bots paused.');
-      return;
-    }
+  async function stopBots() {
+    setBusy(true);
+    setError(null);
     try {
       await apiFetch('/kill-switch', {
         method: 'POST',
-        body: JSON.stringify({
-          enabled: true,
-          reason: 'Dashboard emergency stop',
-        }),
+        body: JSON.stringify({ enabled: true, reason: 'Dashboard emergency stop' }),
       });
       await loadDashboard();
-      setNotice('Emergency Kill Switch engaged.');
+      setNotice('Emergency stop request accepted. Check bot status below.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kill switch failed');
+      setError(err instanceof Error ? err.message : 'Emergency stop failed.');
+    } finally {
+      setBusy(false);
     }
   }
 
-  const curve = dashboard.equityCurve.length
-    ? dashboard.equityCurve
-    : DEMO_DASHBOARD.equityCurve;
-  const minEq = Math.min(...curve.map((c) => c.equity));
-  const maxEq = Math.max(...curve.map((c) => c.equity));
-  const span = Math.max(1, maxEq - minEq);
-  const points = curve
-    .map((pt, i) => {
-      const x = (i / Math.max(1, curve.length - 1)) * 560;
-      const y = 180 - ((pt.equity - minEq) / span) * 145 - 15;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const equityParts = splitMoney(dashboard?.summary.equity ?? 0);
+  const dailyPnl = dashboard?.summary.dailyPnl ?? 0;
+  const pnlPct = dashboard?.summary.equity ? (dailyPnl / Math.max(1, dashboard.summary.equity)) * 100 : 0;
+
+  const fullCurve = dashboard?.equityCurve ?? [];
+  const curve =
+    timeframe === '1H'
+      ? fullCurve.slice(-6)
+      : timeframe === '1D'
+        ? fullCurve.slice(-14)
+        : timeframe === '1W'
+          ? fullCurve.slice(-30)
+          : fullCurve;
+
+  const tickerCards = dashboard
+    ? [
+        {
+          title: 'Daily Net P&L',
+          sub: '24H CHANGE',
+          value: money(dailyPnl),
+          delta: `${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%`,
+          positive: dailyPnl >= 0,
+          spark: fullCurve.slice(-8).map((c) => c.equity),
+          color: dailyPnl >= 0 ? '#2EE59D' : '#FF6B4A',
+        },
+        {
+          title: 'Running Bots',
+          sub: `${dashboard.bots.length} CONFIGURED`,
+          value: String(dashboard.summary.runningBots),
+          delta: dashboard.summary.runningBots > 0 ? 'Active' : 'Idle',
+          positive: dashboard.summary.runningBots > 0,
+          spark: [1, 1.1, 1.15, 1.12, 1.22, 1.28],
+          color: '#F4DF56',
+        },
+        {
+          title: 'Open Positions',
+          sub: 'EXPOSURE',
+          value: String(dashboard.summary.openPositions),
+          delta: dashboard.summary.openPositions > 0 ? 'Live' : 'Flat',
+          positive: true,
+          spark: [0.95, 1.0, 1.04, 1.02, 1.08, 1.12],
+          color: '#4F8CFF',
+        },
+        {
+          title: 'Recent Fills',
+          sub: 'EXECUTIONS',
+          value: String(dashboard.fills.length),
+          delta: 'Verified',
+          positive: true,
+          spark: [0.9, 0.98, 1.02, 1.05, 1.09, 1.15],
+          color: '#2EE59D',
+        },
+      ]
+    : [];
 
   return (
-    <section aria-labelledby="term-heading">
-      {/* Header Row */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          marginBottom: '1rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <h1 id="term-heading" className="font-display" style={{ margin: 0, fontSize: '1.6rem' }}>
-              User Trading Terminal
-            </h1>
-            <span className={`badge ${demoMode ? 'badge-warning' : 'badge-success'}`}>
-              {demoMode ? 'Interactive Paper Demo' : 'Connected to API'}
-            </span>
-          </div>
-          <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-            Real-time portfolio telemetry, deterministic risk gates, and strategy execution
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {!token && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setShowAuthModal((s) => !s)}
-            >
-              {showAuthModal ? 'Close Sign In' : 'Sign In / Connect API'}
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={triggerKillSwitch}
-          >
-            Emergency Kill Switch
-          </button>
-        </div>
-      </div>
-
+    <section className="page-shell" aria-labelledby="dashboard-heading">
       {error && (
         <div className="alert alert-danger" role="alert">
-          {error}
+          <span>{error}</span>
+          {token && (
+            <button type="button" className="btn" onClick={() => void loadDashboard()}>
+              Retry
+            </button>
+          )}
         </div>
       )}
       {notice && (
         <div className="alert" role="status">
-          {notice}
+          <span>{notice}</span>
+          <Link href="/onboarding" className="btn btn-primary" style={{ minHeight: '2.1rem' }}>
+            Onboarding →
+          </Link>
         </div>
       )}
 
-      {/* Optional Sign-In / Register Panel */}
-      {showAuthModal && !token && (
-        <div className="card" style={{ marginBottom: '1rem', maxWidth: 480 }}>
-          <div className="card-header">
-            <h2 className="card-title">Sign in to live API session</h2>
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button
-                type="button"
-                className={`btn ${authMode === 'login' ? 'btn-primary' : ''}`}
-                onClick={() => setAuthMode('login')}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                className={`btn ${authMode === 'register' ? 'btn-primary' : ''}`}
-                onClick={() => setAuthMode('register')}
-              >
-                Register
-              </button>
+      {/* Signed-Out Mobile-App Auth Sheet */}
+      {!token && (
+        <article className="bento-card" style={{ maxWidth: 460, margin: '1rem auto', width: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+            <span className="sidebar-logo-orb">P</span>
+            <div>
+              <p className="eyebrow">Plexi Terminal</p>
+              <h1 id="dashboard-heading" style={{ margin: 0, fontSize: '1.35rem' }}>
+                {authMode === 'login' ? 'Welcome back' : 'Create your account'}
+              </h1>
             </div>
           </div>
+          <p className="muted" style={{ marginBottom: '1.1rem' }}>
+            Paper-first algorithmic trading with hard risk gates. Sign in to view live balances and bots.
+          </p>
+
+          <div className="pill-tabs" style={{ width: '100%', marginBottom: '1.15rem' }}>
+            <button
+              type="button"
+              className={`pill-tab${authMode === 'login' ? ' active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setAuthMode('login')}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              className={`pill-tab${authMode === 'register' ? ' active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setAuthMode('register')}
+            >
+              Create account
+            </button>
+          </div>
+
           <form onSubmit={handleAuth}>
             <div className="field">
-              <label htmlFor="dash-email">Email</label>
+              <label htmlFor="auth-email">Email</label>
               <input
-                id="dash-email"
+                id="auth-email"
                 type="email"
                 required
+                placeholder="you@domain.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(event) => setEmail(event.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="dash-pass">Password</label>
+              <label htmlFor="auth-password">Password</label>
               <input
-                id="dash-pass"
+                id="auth-password"
                 type="password"
                 required
                 minLength={8}
+                placeholder="Minimum 8 characters"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(event) => setPassword(event.target.value)}
               />
             </div>
             {authMode === 'login' && (
               <div className="field">
-                <label htmlFor="dash-totp">2FA Code (optional)</label>
+                <label htmlFor="auth-totp">2FA code (if enabled)</label>
                 <input
-                  id="dash-totp"
-                  type="text"
+                  id="auth-totp"
+                  inputMode="numeric"
+                  placeholder="6-digit code"
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  onChange={(event) => setTotpCode(event.target.value)}
                 />
               </div>
             )}
-            <button type="submit" className="btn btn-primary">
-              {authMode === 'login' ? 'Authenticate' : 'Create Account'}
+            <button className="btn btn-primary" disabled={busy} type="submit" style={{ width: '100%', marginTop: '0.25rem' }}>
+              {busy ? 'Please wait…' : authMode === 'login' ? 'Sign in to Terminal' : 'Create Account'}
             </button>
           </form>
+        </article>
+      )}
+
+      {token && loading && (
+        <div className="page-shell" role="status" aria-label="Loading dashboard">
+          <div className="bento-card" style={{ display: 'grid', gap: '0.75rem' }}>
+            <div className="skeleton-line" style={{ width: '32%' }} />
+            <div className="skeleton-line" style={{ width: '58%', height: 34 }} />
+            <div className="skeleton-line" style={{ width: '80%' }} />
+          </div>
+          <div className="grid">
+            <div className="bento-card"><div className="skeleton-line" style={{ height: 80 }} /></div>
+            <div className="bento-card"><div className="skeleton-line" style={{ height: 80 }} /></div>
+          </div>
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid" style={{ marginBottom: '1rem' }}>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Total Paper Equity</div>
-          <div className="kpi-value">
-            ${dashboard.summary.equity.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-          </div>
-          <div className="tabular" style={{ fontSize: '0.78rem', color: 'var(--success)', marginTop: '0.25rem' }}>
-            +14.28% 30D · HWM Synced
-          </div>
+      {token && !loading && !dashboard && (
+        <div className="bento-card">
+          <h2 className="card-title">Account data unavailable</h2>
+          <p className="muted" style={{ margin: '0.4rem 0 1rem' }}>
+            Your balances and trading activity cannot be verified right now.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={() => void loadDashboard()}>
+            Try again
+          </button>
         </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>24h Net P&amp;L</div>
-          <div
-            className="kpi-value"
-            style={{ color: dashboard.summary.dailyPnl >= 0 ? 'var(--success)' : 'var(--danger)' }}
-          >
-            {dashboard.summary.dailyPnl >= 0 ? '+' : ''}$
-            {dashboard.summary.dailyPnl.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-            Daily loss cap: 3.0% remaining
-          </div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Open Positions</div>
-          <div className="kpi-value">{dashboard.summary.openPositions}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-            Max allowed: 5 · 1R Partial Active
-          </div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Running Bots</div>
-          <div className="kpi-value">{dashboard.summary.runningBots}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--success)', marginTop: '0.25rem' }}>
-            Reconciliation: 0 mismatches
-          </div>
-        </div>
-      </div>
+      )}
 
-      {/* Main Chart + Orderbook Terminal Grid */}
-      <div className="terminal-grid" style={{ marginBottom: '1rem' }}>
-        <div className="card">
-          <div className="card-header" style={{ flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              {(['BTC/USD', 'ETH/USD', 'SOL/USD'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={`btn ${pair === p ? 'btn-primary' : ''}`}
-                  onClick={() => setPair(p)}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: '0.35rem' }}>
-              {(['1m', '15m', '1h', '4h', '1D'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={`btn ${tf === t ? 'btn-primary' : ''}`}
-                  style={{ padding: '0.3rem 0.65rem', fontSize: '0.76rem' }}
-                  onClick={() => setTf(t)}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'baseline',
-              marginBottom: '0.75rem',
-            }}
-          >
+      {dashboard && (
+        <>
+          {/* Hero Balance + Period Deltas (Images 1 & 2) */}
+          <div className="balance-hero">
             <div>
-              <span className="tabular" style={{ fontSize: '1.5rem', fontWeight: 700 }}>
-                {pair === 'BTC/USD' ? '$97,420.50' : pair === 'ETH/USD' ? '$3,618.20' : '$234.15'}
-              </span>{' '}
-              <span className="badge badge-success">+2.84%</span>
+              <p className="eyebrow">Total Balance</p>
+              <h1 id="dashboard-heading" className="balance-figure" style={{ margin: '0.2rem 0 0' }}>
+                {equityParts.sign}
+                {equityParts.whole}
+                <span className="balance-cents">{equityParts.cents}</span>
+              </h1>
             </div>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              Equity Curve · {tf} candles
-            </span>
-          </div>
 
-          <svg
-            viewBox="0 0 560 190"
-            width="100%"
-            height="220"
-            role="img"
-            aria-label={`Equity curve for ${pair}`}
-            style={{ display: 'block' }}
-          >
-            <defs>
-              <linearGradient id="dashEqFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#05c92f" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#05c92f" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {[35, 85, 135, 175].map((y) => (
-              <line
-                key={y}
-                x1="0"
-                y1={y}
-                x2="560"
-                y2={y}
-                stroke="var(--border)"
-                strokeDasharray="4 4"
-              />
-            ))}
-            <polygon
-              points={`0,185 ${points} 560,185`}
-              fill="url(#dashEqFill)"
-            />
-            <polyline
-              points={points}
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth="3"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-
-        {/* GMGN / Bybit Live Orderbook Depth */}
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Venue Orderbook ({pair})</h2>
-            <span className="badge">Spread 0.9 bps</span>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr',
-              fontSize: '0.72rem',
-              color: 'var(--text-muted)',
-              padding: '0 0.5rem 0.35rem',
-            }}
-          >
-            <span>Price (USD)</span>
-            <span style={{ textAlign: 'right' }}>Size</span>
-            <span style={{ textAlign: 'right' }}>Depth</span>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-            {ORDERBOOK_ASKS.map((row) => (
-              <div key={row.price} className="depth-row tabular">
-                <div
-                  className="depth-fill"
-                  style={{ width: `${row.pct}%`, background: 'var(--danger)' }}
-                />
-                <span style={{ color: 'var(--danger)', fontWeight: 600 }}>{row.price}</span>
-                <span style={{ textAlign: 'right' }}>{row.size}</span>
-                <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{row.pct}%</span>
+            <div className="delta-strip">
+              <div className="delta-item">
+                <span className="muted" style={{ fontSize: '0.76rem' }}>Today</span>
+                <strong
+                  className="tabular"
+                  style={{
+                    color: dailyPnl >= 0 ? 'var(--success)' : 'var(--danger)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                  }}
+                >
+                  {pnlPct >= 0 ? '+' : ''}
+                  {pnlPct.toFixed(2)}%
+                  {dailyPnl >= 0 ? <ArrowUpRightIcon size={14} /> : <ArrowDownLeftIcon size={14} />}
+                </strong>
               </div>
-            ))}
-          </div>
-
-          <div
-            className="tabular"
-            style={{
-              margin: '0.65rem 0',
-              padding: '0.45rem 0.6rem',
-              borderRadius: '0.5rem',
-              background: 'var(--surface-alt)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-            }}
-          >
-            <span style={{ color: 'var(--success)' }}>97,420.50</span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Mark $97,419.80</span>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-            {ORDERBOOK_BIDS.map((row) => (
-              <div key={row.price} className="depth-row tabular">
-                <div
-                  className="depth-fill"
-                  style={{ width: `${row.pct}%`, background: 'var(--success)' }}
-                />
-                <span style={{ color: 'var(--success)', fontWeight: 600 }}>{row.price}</span>
-                <span style={{ textAlign: 'right' }}>{row.size}</span>
-                <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{row.pct}%</span>
+              <div className="delta-item">
+                <span className="muted" style={{ fontSize: '0.76rem' }}>Active Bots</span>
+                <strong className="tabular">{dashboard.summary.runningBots} / {dashboard.bots.length}</strong>
               </div>
-            ))}
+              <div className="delta-item">
+                <div className="button-row" style={{ marginBottom: 0 }}>
+                  <Link href="/wallets" className="btn btn-primary" style={{ minHeight: '2.25rem' }}>
+                    <WalletIcon size={15} />
+                    <span>Wallets</span>
+                  </Link>
+                  <Link href="/onboarding" className="btn btn-secondary" style={{ minHeight: '2.25rem' }}>
+                    <RocketIcon size={15} />
+                    <span>Setup</span>
+                  </Link>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
 
-      {/* Bots Table */}
-      <div className="card" style={{ marginBottom: '1rem' }}>
-        <div className="card-header">
-          <h2 className="card-title">Automated Strategy Bots</h2>
-          <span className="badge">{dashboard.bots.length} Configured</span>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Strategy</th>
-                <th>Venue &amp; Mode</th>
-                <th>Timeframe</th>
-                <th>Status</th>
-                <th>Control</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dashboard.bots.map((bot) => (
-                <tr key={bot.id}>
-                  <td><strong>{bot.strategyName}</strong></td>
-                  <td>
-                    {bot.venue.toUpperCase()} <span className="badge">{bot.mode}</span>
-                  </td>
-                  <td className="tabular">{bot.timeframe}</td>
-                  <td>
-                    <span
-                      className={`badge ${bot.status === 'running' ? 'badge-success' : 'badge-warning'}`}
+          {/* 4-Card Ticker Strip (Desktop 4-Col / Mobile Horizontal Snap Carousel — Image 2) */}
+          <div className="ticker-strip" aria-label="Account summary metrics">
+            {tickerCards.map((t) => (
+              <article key={t.title} className="ticker-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{t.title}</div>
+                    <div className="muted" style={{ fontSize: '0.72rem' }}>{t.sub}</div>
+                  </div>
+                  <span
+                    className="ticker-arrow-orb"
+                    style={{
+                      background: t.positive ? 'var(--success)' : 'var(--danger)',
+                      color: '#060608',
+                    }}
+                  >
+                    {t.positive ? <ArrowUpRightIcon size={15} /> : <ArrowDownLeftIcon size={15} />}
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 96px', alignItems: 'end', gap: '0.5rem' }}>
+                  <div>
+                    <div className="tabular" style={{ fontWeight: 700, fontSize: '1.15rem' }}>{t.value}</div>
+                    <div
+                      className="tabular"
+                      style={{ fontSize: '0.75rem', fontWeight: 600, color: t.positive ? 'var(--success)' : 'var(--danger)' }}
                     >
-                      {bot.status}
-                    </span>
-                  </td>
-                  <td>
+                      {t.delta}
+                    </div>
+                  </div>
+                  <MiniSparkline values={t.spark} color={t.color} height={36} />
+                </div>
+              </article>
+            ))}
+          </div>
+
+          {/* Core Bento Row: Signature Canary-Yellow Portfolio/Bots Card + Interactive Equity Chart (Image 2) */}
+          <div className="dashboard-bento-main">
+            <article className="bento-card-yellow">
+              <div className="card-header" style={{ marginBottom: '0.6rem' }}>
+                <div>
+                  <p className="eyebrow">Active Automation</p>
+                  <h2 className="card-title" style={{ color: '#090a0c', fontSize: '1.12rem' }}>My Bots</h2>
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ background: '#0b0c0e', color: '#ff6b4a', borderColor: 'transparent', minHeight: '2rem', padding: '0.25rem 0.75rem', fontSize: '0.75rem' }}
+                  disabled={busy || dashboard.bots.every((bot) => bot.status !== 'running')}
+                  onClick={() => setConfirmStopOpen(true)}
+                >
+                  Stop all
+                </button>
+              </div>
+
+              {dashboard.bots.length > 0 && (
+                <div className="chip-row" style={{ marginBottom: '0.6rem' }}>
+                  {(['all', 'running', 'paused'] as const).map((f) => (
                     <button
+                      key={f}
                       type="button"
-                      className="btn"
-                      onClick={() => toggleBot(bot.id, bot.status)}
+                      className="chip"
+                      style={{
+                        background: botFilter === f ? '#0b0c0e' : 'rgba(9,10,12,0.1)',
+                        color: botFilter === f ? '#f4df56' : '#090a0c',
+                        borderColor: 'transparent',
+                        textTransform: 'capitalize',
+                      }}
+                      onClick={() => setBotFilter(f)}
                     >
-                      {bot.status === 'running' ? 'Pause' : 'Start'}
+                      {f}
                     </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  ))}
+                </div>
+              )}
 
-      {/* Positions & Fills */}
-      <div className="grid">
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Open Positions</h2>
-            <span className="badge badge-success">Stop-Protected</span>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Symbol</th>
-                  <th>Side</th>
-                  <th>Qty</th>
-                  <th>Entry</th>
-                  <th>Stop</th>
-                  <th>1R Partial</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dashboard.positions.map((p) => (
-                  <tr key={p.id}>
-                    <td><strong>{p.symbol}</strong></td>
-                    <td>
-                      <span className={`badge ${p.side === 'long' ? 'badge-success' : 'badge-danger'}`}>
-                        {p.side.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="tabular">{p.quantity}</td>
-                    <td className="tabular">${p.entryPrice.toLocaleString()}</td>
-                    <td className="tabular">${p.stopPrice.toLocaleString()}</td>
-                    <td>
-                      <span className={`badge ${p.partialClosed ? 'badge-success' : ''}`}>
-                        {p.partialClosed ? 'Taken · BE' : 'Armed'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+              {dashboard.bots.length === 0 ? (
+                <div style={{ padding: '1rem 0' }}>
+                  <p style={{ margin: '0 0 0.85rem', fontSize: '0.88rem', color: 'rgba(9,10,12,0.78)' }}>
+                    No bots configured yet. Deploy a paper strategy in seconds.
+                  </p>
+                  <Link href="/strategies" className="btn" style={{ background: '#0b0c0e', color: '#f4df56', borderColor: 'transparent' }}>
+                    <BotIcon size={15} />
+                    <span>Explore Strategies</span>
+                  </Link>
+                </div>
+              ) : (
+                <div>
+                  {dashboard.bots
+                    .filter((bot) => botFilter === 'all' || bot.status === botFilter)
+                    .map((bot) => (
+                    <div key={bot.id} className="portfolio-yellow-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                        <span className="yellow-icon-orb">{bot.strategyName.slice(0, 2).toUpperCase()}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#090a0c', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {bot.strategyName}
+                          </div>
+                          <div style={{ fontSize: '0.74rem', color: 'rgba(9,10,12,0.68)' }}>
+                            {bot.venue} · {bot.timeframe} · {bot.mode}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void toggleBot(bot.id, bot.status)}
+                        className="btn"
+                        style={{
+                          minHeight: '2rem',
+                          padding: '0.25rem 0.75rem',
+                          fontSize: '0.74rem',
+                          background: bot.status === 'running' ? '#0b0c0e' : 'rgba(9,10,12,0.12)',
+                          color: bot.status === 'running' ? '#2ee59d' : '#090a0c',
+                          borderColor: 'transparent',
+                        }}
+                      >
+                        {bot.status === 'running' ? 'Running · Pause' : 'Paused · Start'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
 
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Recent Execution Fills</h2>
-            <span className="badge">Idempotent</span>
+            <article className="bento-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <div className="section-heading" style={{ marginBottom: '0.75rem' }}>
+                <div>
+                  <p className="eyebrow">Performance Chart</p>
+                  <h2 className="card-title">Equity History</h2>
+                </div>
+                <div className="pill-tabs" role="group" aria-label="Chart timeframe">
+                  {TIMEFRAMES.map((tf) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      className={`pill-tab${timeframe === tf ? ' active' : ''}`}
+                      onClick={() => setTimeframe(tf)}
+                    >
+                      {tf}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <EquityAreaChart points={curve} accentColor="#F4DF56" />
+            </article>
           </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Symbol</th>
-                  <th>Side</th>
-                  <th>Qty</th>
-                  <th>Fill Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dashboard.fills.map((f) => (
-                  <tr key={f.id}>
-                    <td><strong>{f.symbol}</strong></td>
-                    <td>
-                      <span className={`badge ${f.side === 'buy' ? 'badge-success' : 'badge-danger'}`}>
-                        {f.side.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="tabular">{f.quantity}</td>
-                    <td className="tabular">${f.price.toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+          {/* Bottom Activity Bento: Open Positions + Recent Fills (2-Col Mobile Bento Cards / Desktop Tables) */}
+          <div className="grid">
+            <article className="bento-card">
+              <div className="card-header">
+                <div>
+                  <p className="eyebrow">Live Book</p>
+                  <h2 className="card-title">Open Positions</h2>
+                </div>
+                <span className="badge">{dashboard.positions.length}</span>
+              </div>
+              {dashboard.positions.length === 0 ? (
+                <p className="muted">No open positions right now.</p>
+              ) : (
+                <>
+                  <div className="table-wrap desktop-table-only">
+                    <table>
+                      <thead>
+                        <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Note</th></tr>
+                      </thead>
+                      <tbody>
+                        {dashboard.positions.map((pos) => (
+                          <tr key={pos.id}>
+                            <td><strong>{pos.symbol}</strong></td>
+                            <td>
+                              <span className={`badge ${pos.side === 'buy' || pos.side === 'long' ? 'badge-success' : 'badge-danger'}`}>
+                                {pos.side}
+                              </span>
+                            </td>
+                            <td className="tabular">{pos.quantity}</td>
+                            <td className="tabular">{money(pos.entryPrice)}</td>
+                            <td className="tabular">{money(pos.stopPrice)}</td>
+                            <td>
+                              <Link href={`/journal?positionId=${encodeURIComponent(pos.id)}`} className="link" style={{ fontSize: '0.78rem' }}>
+                                Journal
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="tx-bento-grid mobile-cards-only">
+                    {dashboard.positions.map((pos) => (
+                      <div key={pos.id} className="tx-bento-tile">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong>{pos.symbol}</strong>
+                          <span className={`badge ${pos.side === 'buy' || pos.side === 'long' ? 'badge-success' : 'badge-danger'}`}>
+                            {pos.side}
+                          </span>
+                        </div>
+                        <div className="tabular" style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                          {money(pos.entryPrice)}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: '0.74rem' }}>
+                            Qty {pos.quantity} · SL {money(pos.stopPrice)}
+                          </span>
+                          <Link href={`/journal?positionId=${encodeURIComponent(pos.id)}`} className="link" style={{ fontSize: '0.74rem' }}>
+                            Note →
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </article>
+
+            <article className="bento-card">
+              <div className="card-header">
+                <div>
+                  <p className="eyebrow">Execution Tape</p>
+                  <h2 className="card-title">Recent Fills</h2>
+                </div>
+                <Link href="/journal" className="link" style={{ fontSize: '0.8rem' }}>Journal →</Link>
+              </div>
+              {dashboard.fills.length === 0 ? (
+                <p className="muted">No fills recorded yet.</p>
+              ) : (
+                <>
+                  <div className="table-wrap desktop-table-only">
+                    <table>
+                      <thead>
+                        <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th></tr>
+                      </thead>
+                      <tbody>
+                        {dashboard.fills.slice(0, 8).map((fill) => (
+                          <tr key={fill.id}>
+                            <td><strong>{fill.symbol}</strong></td>
+                            <td>
+                              <span className={`badge ${fill.side === 'buy' ? 'badge-success' : 'badge-danger'}`}>
+                                {fill.side}
+                              </span>
+                            </td>
+                            <td className="tabular">{fill.quantity}</td>
+                            <td className="tabular">{money(fill.price)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="tx-bento-grid mobile-cards-only">
+                    {dashboard.fills.slice(0, 8).map((fill) => (
+                      <div key={fill.id} className="tx-bento-tile">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong>{fill.symbol}</strong>
+                          <span className={`badge ${fill.side === 'buy' ? 'badge-success' : 'badge-danger'}`}>
+                            {fill.side}
+                          </span>
+                        </div>
+                        <div className="tabular" style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                          {money(fill.price)}
+                        </div>
+                        <div className="muted" style={{ fontSize: '0.74rem' }}>
+                          Qty {fill.quantity}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </article>
           </div>
-        </div>
-      </div>
+          <ConfirmSheet
+            open={confirmStopOpen}
+            title="Engage Emergency Stop?"
+            description="This will immediately pause all running bots and block new entries until you resume them."
+            confirmLabel="Stop All Bots"
+            busy={busy}
+            onCancel={() => setConfirmStopOpen(false)}
+            onConfirm={async () => {
+              await stopBots();
+              setConfirmStopOpen(false);
+            }}
+          />
+        </>
+      )}
     </section>
   );
 }

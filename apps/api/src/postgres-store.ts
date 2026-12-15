@@ -1,4 +1,5 @@
 import type { Sql } from 'postgres';
+import { getPlan } from './billing/plans.js';
 import type { Envelope } from '@plexi/core';
 import type {
   ApiStore,
@@ -22,6 +23,10 @@ import type {
   TelegramSettingsRecord,
   UserRecord,
   UserRole,
+  CopyTradeRecord,
+  SolanaTransactionRecord,
+  WalletRecommendationRecord,
+  FeePolicyRecord,
 } from './store.js';
 
 function mapUser(row: Record<string, unknown>): UserRecord {
@@ -332,6 +337,29 @@ export class PostgresApiStore implements ApiStore {
       };
     });
   }
+  async getExchangeCredentialEnvelope(userId: string, accountId: string): Promise<Envelope | null> {
+    const [row] = await this.db`SELECT c.envelope FROM api_credentials c JOIN exchange_accounts a ON a.id=c.account_id WHERE a.id=${accountId} AND a.user_id=${userId}`;
+    return row?.envelope as Envelope | null;
+  }
+
+  async listSolanaTransactions(userId: string): Promise<SolanaTransactionRecord[]> {
+    const rows = await this.db`SELECT * FROM solana_transactions WHERE user_id=${userId} ORDER BY created_at DESC`;
+    return rows.map((r) => ({ id: String(r.id), userId: String(r.user_id), accountId: String(r.account_id), kind: String(r.kind) as SolanaTransactionRecord['kind'], status: String(r.status) as SolanaTransactionRecord['status'], assetMint: String(r.asset_mint), amountAtomic: String(r.amount_atomic), plexiFeeAtomic: String(r.plexi_fee_atomic), idempotencyKey: String(r.idempotency_key), signature: r.signature ? String(r.signature) : null, sourceSignature: r.source_signature ? String(r.source_signature) : null, createdAt: new Date(String(r.created_at)) }));
+  }
+  async createSolanaTransaction(input: Omit<SolanaTransactionRecord, 'id' | 'createdAt'>): Promise<SolanaTransactionRecord> {
+    const [r] = await this.db`INSERT INTO solana_transactions (user_id,account_id,kind,status,asset_mint,amount_atomic,plexi_fee_atomic,idempotency_key,signature,source_signature) VALUES (${input.userId},${input.accountId},${input.kind},${input.status},${input.assetMint},${input.amountAtomic},${input.plexiFeeAtomic},${input.idempotencyKey},${input.signature},${input.sourceSignature}) ON CONFLICT (user_id,idempotency_key) DO UPDATE SET status=solana_transactions.status RETURNING *`;
+    return { id: String(r.id), userId: String(r.user_id), accountId: String(r.account_id), kind: String(r.kind) as SolanaTransactionRecord['kind'], status: String(r.status) as SolanaTransactionRecord['status'], assetMint: String(r.asset_mint), amountAtomic: String(r.amount_atomic), plexiFeeAtomic: String(r.plexi_fee_atomic), idempotencyKey: String(r.idempotency_key), signature: r.signature ? String(r.signature) : null, sourceSignature: r.source_signature ? String(r.source_signature) : null, createdAt: new Date(String(r.created_at)) };
+  }
+  async listCopyTrades(userId: string): Promise<CopyTradeRecord[]> { const rows = await this.db`SELECT * FROM copy_trades WHERE user_id=${userId} ORDER BY created_at DESC`; return rows.map((r) => this.copyTradeRow(r)); }
+  private copyTradeRow(r: Record<string, unknown>): CopyTradeRecord { return { id: String(r.id), userId: String(r.user_id), accountId: String(r.account_id), followedWallet: String(r.followed_wallet), status: String(r.status) as CopyTradeRecord['status'], sizingMode: String(r.sizing_mode) as CopyTradeRecord['sizingMode'], sizingValue: Number(r.sizing_value), maxPerTrade: Number(r.max_per_trade), maxDaily: Number(r.max_daily), maxSlippageBps: Number(r.max_slippage_bps), allowedMints: (r.allowed_mints as string[]) ?? [], blockedMints: (r.blocked_mints as string[]) ?? [], createdAt: new Date(String(r.created_at)) }; }
+  async createCopyTrade(input: Omit<CopyTradeRecord, 'id' | 'createdAt'>): Promise<CopyTradeRecord> { const [r] = await this.db`INSERT INTO copy_trades (user_id,account_id,followed_wallet,status,sizing_mode,sizing_value,max_per_trade,max_daily,max_slippage_bps,allowed_mints,blocked_mints) VALUES (${input.userId},${input.accountId},${input.followedWallet},${input.status},${input.sizingMode},${input.sizingValue},${input.maxPerTrade},${input.maxDaily},${input.maxSlippageBps},${this.db.json(input.allowedMints as never)},${this.db.json(input.blockedMints as never)}) RETURNING *`; return this.copyTradeRow(r); }
+  async updateCopyTrade(userId: string, id: string, patch: Partial<Pick<CopyTradeRecord, 'status' | 'sizingMode' | 'sizingValue' | 'maxPerTrade' | 'maxDaily' | 'maxSlippageBps' | 'allowedMints' | 'blockedMints'>>): Promise<CopyTradeRecord | null> { const [r] = await this.db`UPDATE copy_trades SET status=COALESCE(${patch.status ?? null},status), sizing_mode=COALESCE(${patch.sizingMode ?? null},sizing_mode), sizing_value=COALESCE(${patch.sizingValue ?? null},sizing_value), max_per_trade=COALESCE(${patch.maxPerTrade ?? null},max_per_trade), max_daily=COALESCE(${patch.maxDaily ?? null},max_daily), max_slippage_bps=COALESCE(${patch.maxSlippageBps ?? null},max_slippage_bps), allowed_mints=COALESCE(${patch.allowedMints ? this.db.json(patch.allowedMints as never) : null},allowed_mints), blocked_mints=COALESCE(${patch.blockedMints ? this.db.json(patch.blockedMints as never) : null},blocked_mints) WHERE id=${id} AND user_id=${userId} RETURNING *`; return r ? this.copyTradeRow(r) : null; }
+  async getLatestWalletRecommendations(network: string): Promise<WalletRecommendationRecord | null> { const [r] = await this.db`SELECT * FROM wallet_recommendation_snapshots WHERE network=${network} ORDER BY observed_at DESC LIMIT 1`; return r ? { id: String(r.id), network: String(r.network), recommendations: r.recommendations as unknown[], rawResponse: r.raw_response, observedAt: new Date(String(r.observed_at)) } : null; }
+  async saveWalletRecommendations(input: Omit<WalletRecommendationRecord, 'id'>): Promise<WalletRecommendationRecord> { const [r] = await this.db`INSERT INTO wallet_recommendation_snapshots (network,recommendations,raw_response,observed_at) VALUES (${input.network},${this.db.json(input.recommendations as never)},${this.db.json(input.rawResponse as never)},${input.observedAt}) RETURNING *`; return { id: String(r.id), network: String(r.network), recommendations: r.recommendations as unknown[], rawResponse: r.raw_response, observedAt: new Date(String(r.observed_at)) }; }
+  async listFeePolicies(product?: FeePolicyRecord['product']): Promise<FeePolicyRecord[]> { const rows = product ? await this.db`SELECT * FROM fee_policies WHERE product=${product} ORDER BY created_at DESC` : await this.db`SELECT * FROM fee_policies ORDER BY created_at DESC`; return rows.map((r)=>({id:String(r.id),product:String(r.product) as FeePolicyRecord['product'],rateBps:Number(r.rate_bps),version:Number(r.version),status:String(r.status) as FeePolicyRecord['status'],effectiveAt:new Date(String(r.effective_at)),reason:String(r.reason),createdBy:String(r.created_by),approvedBy:r.approved_by?String(r.approved_by):null,createdAt:new Date(String(r.created_at))})); }
+  async createFeePolicy(input: Omit<FeePolicyRecord, 'id'|'createdAt'|'approvedBy'|'status'|'version'>): Promise<FeePolicyRecord> { const [r] = await this.db`INSERT INTO fee_policies(product,rate_bps,version,status,effective_at,reason,created_by) SELECT ${input.product},${input.rateBps},coalesce(max(version),0)+1,'pending',${input.effectiveAt},${input.reason},${input.createdBy} FROM fee_policies WHERE product=${input.product} RETURNING *`; return (await this.listFeePolicies(input.product)).find(x=>x.id===String(r.id))!; }
+  async approveFeePolicy(id:string,adminId:string):Promise<FeePolicyRecord|null>{return this.db.begin(async(tx)=>{const [row]=await tx`SELECT * FROM fee_policies WHERE id=${id} FOR UPDATE`;if(!row||row.status!=='pending')return null;if(String(row.created_by)===adminId)throw new Error('Dual approval requires a different admin');await tx`UPDATE fee_policies SET status='retired' WHERE product=${row.product} AND status='active'`;const [r]=await tx`UPDATE fee_policies SET status='active', approved_by=${adminId} WHERE id=${id} RETURNING *`;return r?{id:String(r.id),product:String(r.product) as FeePolicyRecord['product'],rateBps:Number(r.rate_bps),version:Number(r.version),status:'active',effectiveAt:new Date(String(r.effective_at)),reason:String(r.reason),createdBy:String(r.created_by),approvedBy:adminId,createdAt:new Date(String(r.created_at))}:null;});}
+  async retireFeePolicy(id:string,_adminId:string):Promise<FeePolicyRecord|null>{void _adminId;const [r]=await this.db`UPDATE fee_policies SET status='retired' WHERE id=${id} RETURNING *`;return r?{id:String(r.id),product:String(r.product) as FeePolicyRecord['product'],rateBps:Number(r.rate_bps),version:Number(r.version),status:'retired',effectiveAt:new Date(String(r.effective_at)),reason:String(r.reason),createdBy:String(r.created_by),approvedBy:r.approved_by?String(r.approved_by):null,createdAt:new Date(String(r.created_at))}:null;}
 
   async listStrategies(): Promise<StrategyRecord[]> {
     const rows = await this.db`SELECT id, slug, name FROM strategies ORDER BY name`;
@@ -665,7 +693,9 @@ export class PostgresApiStore implements ApiStore {
 
   async getActiveSubscription(userId: string): Promise<SubscriptionRecord | null> {
     const [row] = await this.db`
-      SELECT * FROM subscriptions WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1
+      SELECT * FROM subscriptions WHERE user_id = ${userId}
+      ORDER BY CASE WHEN (status IN ('active', 'trialing', 'past_due') OR (status = 'canceled' AND cancel_at_period_end)) AND current_period_end > now() THEN 0 ELSE 1 END,
+        created_at DESC LIMIT 1
     `;
     if (!row) return null;
     return {
@@ -682,6 +712,23 @@ export class PostgresApiStore implements ApiStore {
       graceUntil: row.grace_until ? new Date(String(row.grace_until)) : null,
       cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
       retryCount: Number(row.retry_count ?? 0),
+      createdAt: new Date(String(row.created_at)),
+    };
+  }
+  async getPendingSubscription(userId: string): Promise<SubscriptionRecord | null> {
+    const [row] = await this.db`
+      SELECT * FROM subscriptions WHERE user_id = ${userId} AND status = 'pending'
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    if (!row) return null;
+    return {
+      id: String(row.id), userId: String(row.user_id), plan: String(row.plan),
+      provider: String(row.provider), externalId: String(row.external_id),
+      status: String(row.status), currency: String(row.currency ?? 'USD'), interval: 'monthly',
+      currentPeriodStart: new Date(String(row.current_period_start ?? row.created_at)),
+      currentPeriodEnd: new Date(String(row.current_period_end ?? row.created_at)),
+      graceUntil: row.grace_until ? new Date(String(row.grace_until)) : null,
+      cancelAtPeriodEnd: Boolean(row.cancel_at_period_end), retryCount: Number(row.retry_count ?? 0),
       createdAt: new Date(String(row.created_at)),
     };
   }
@@ -740,6 +787,49 @@ export class PostgresApiStore implements ApiStore {
       RETURNING id
     `;
     return rows.length > 0;
+  }
+
+  async applyBillingEvent(input: {
+    provider: 'stripe' | 'paystack'; eventId: string; eventType: string;
+    payload: Record<string, unknown>; checkoutId?: string; subscriptionId?: string;
+    userId?: string; status: 'active' | 'past_due' | 'canceled' | 'noop';
+    paidAmountMinor?: number; paidCurrency?: string;
+    periodEnd?: Date;
+  }): Promise<'applied' | 'duplicate' | 'unmatched'> {
+    return this.db.begin(async (tx) => {
+      const [event] = await tx`
+        INSERT INTO billing_webhook_events (provider, event_id, event_type, payload, processed_at)
+        VALUES (${input.provider}, ${input.eventId}, ${input.eventType}, ${tx.json(input.payload as never)}, NULL)
+        ON CONFLICT (provider, event_id) DO UPDATE SET event_type = EXCLUDED.event_type
+        RETURNING id, processed_at
+      `;
+      if (event.processed_at) return 'duplicate';
+      const [sub] = await tx`
+        SELECT * FROM subscriptions
+        WHERE provider = ${input.provider}
+          AND (external_id = ${input.checkoutId ?? ''} OR external_id = ${input.subscriptionId ?? ''}
+            OR checkout_reference = ${input.checkoutId ?? ''})
+        ORDER BY created_at DESC LIMIT 1 FOR UPDATE
+      `;
+      if (!sub || (input.userId && String(sub.user_id) !== input.userId)) return 'unmatched';
+      if (String(sub.status) === 'pending' && Date.now() - new Date(String(sub.created_at)).getTime() >= 24 * 3600_000) return 'unmatched';
+      if (input.provider === 'paystack' && input.status === 'active' &&
+        (input.paidCurrency !== String(sub.currency) || input.paidAmountMinor !== Math.round(getPlan(String(sub.plan)).monthlyPrice[String(sub.currency) as 'USD' | 'EUR' | 'NGN'] * 100))) return 'unmatched';
+      if (input.status !== 'noop') {
+        await tx`
+          UPDATE subscriptions SET
+            checkout_reference = COALESCE(checkout_reference, ${input.checkoutId ?? null}),
+            external_id = ${input.subscriptionId ?? String(sub.external_id)},
+            status = ${input.status},
+            cancel_at_period_end = ${input.status === 'canceled' ? true : Boolean(sub.cancel_at_period_end)},
+            current_period_end = ${input.periodEnd ?? sub.current_period_end},
+            grace_until = ${input.status === 'past_due' ? new Date(Date.now() + 3 * 86400_000) : null}
+          WHERE id = ${sub.id}
+        `;
+      }
+      await tx`UPDATE billing_webhook_events SET processed_at = now() WHERE id = ${event.id}`;
+      return 'applied';
+    });
   }
 
   async listInvoices(userId: string): Promise<InvoiceRecord[]> {

@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
+import { ConcentricProfitBubbles, RadialRingGauge } from '../../components/ui/Charts';
+import { LockIcon, SearchIcon, ShieldIcon } from '../../components/ui/Icons';
+import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
 
 interface AdminUser {
   id: string;
@@ -9,8 +12,8 @@ interface AdminUser {
   role: 'user' | 'admin';
   totpEnabled: boolean;
   riskProfile: string | null;
-  status: 'active' | 'paused';
-  plan: 'Free' | 'Starter' | 'Pro' | 'Elite';
+  status: 'active' | 'paused' | 'unknown';
+  plan: string;
 }
 
 interface AuditEntry {
@@ -22,110 +25,21 @@ interface AuditEntry {
   reason: string;
 }
 
-const DEMO_USERS: AdminUser[] = [
-  {
-    id: 'usr-1',
-    email: 'desk-alpha@plexi.io',
-    role: 'admin',
-    totpEnabled: true,
-    riskProfile: 'balanced',
-    status: 'active',
-    plan: 'Elite',
-  },
-  {
-    id: 'usr-2',
-    email: 'trader.maya@quant.dev',
-    role: 'user',
-    totpEnabled: true,
-    riskProfile: 'conservative',
-    status: 'active',
-    plan: 'Pro',
-  },
-  {
-    id: 'usr-3',
-    email: 'lucas.fx@signals.co',
-    role: 'user',
-    totpEnabled: true,
-    riskProfile: 'aggressive',
-    status: 'active',
-    plan: 'Starter',
-  },
-  {
-    id: 'usr-4',
-    email: 'demo@plexi.invalid',
-    role: 'user',
-    totpEnabled: false,
-    riskProfile: 'balanced',
-    status: 'paused',
-    plan: 'Free',
-  },
-];
-
-const INITIAL_AUDIT: AuditEntry[] = [
-  {
-    id: 'aud-1',
-    time: '17:28:04 UTC',
-    actor: 'system:reconciler',
-    action: 'RECONCILE_OK',
-    scope: 'venue:bybit,okx,paper',
-    reason: '0 balance or position mismatches',
-  },
-  {
-    id: 'aud-2',
-    time: '17:15:19 UTC',
-    actor: 'usr-2',
-    action: 'EXCHANGE_KEY_VALIDATED',
-    scope: 'account:bybit-sandbox',
-    reason: 'Trade-only verified; withdrawals=false; AES-256-GCM wrapped',
-  },
-  {
-    id: 'aud-3',
-    time: '16:50:00 UTC',
-    actor: 'system:hwm-ledger',
-    action: 'EQUITY_SNAPSHOT',
-    scope: 'platform',
-    reason: 'Hourly high-water-mark checkpoint recorded',
-  },
-];
-
-const HWM_LEDGER = [
-  {
-    user: 'trader.maya@quant.dev',
-    plan: 'Pro (10%)',
-    prevHwm: 42000,
-    endingEquity: 48708,
-    fee: 670.8,
-    hash: '9f4a2e...81c0',
-  },
-  {
-    user: 'lucas.fx@signals.co',
-    plan: 'Starter (15%)',
-    prevHwm: 15000,
-    endingEquity: 14620,
-    fee: 0,
-    hash: '3c81d4...2b19',
-  },
-  {
-    user: 'demo@plexi.invalid',
-    plan: 'Free (Paper)',
-    prevHwm: 10000,
-    endingEquity: 10412,
-    fee: 0,
-    hash: '7e09b1...5a44',
-  },
-];
-
 export default function AdminConsolePage() {
   const [tab, setTab] = useState<'users' | 'risk' | 'ledger' | 'audit'>('users');
-  const [users, setUsers] = useState<AdminUser[]>(DEMO_USERS);
+  const [users, setUsers] = useState<AdminUser[]>([]);
   const [search, setSearch] = useState('');
   const [platformKilled, setPlatformKilled] = useState(false);
   const [killReason, setKillReason] = useState('');
   const [adminTotp, setAdminTotp] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
-  const [audit, setAudit] = useState<AuditEntry[]>(INITIAL_AUDIT);
-  const [ledgerRows, setLedgerRows] = useState(HWM_LEDGER);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [ledgerRows, setLedgerRows] = useState<
+    Array<{ user: string; plan: string; prevHwm: number; endingEquity: number; fee: number; hash: string }>
+  >([]);
   const [apiConnected, setApiConnected] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [confirmKillOpen, setConfirmKillOpen] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -148,27 +62,17 @@ export default function AdminConsolePage() {
           }>;
         }>('/admin/overview');
         setPlatformKilled(res.platformKilled);
-        if (res.users?.length) {
-          setUsers(
-            res.users.map((u) => ({
-              ...u,
-              status: 'active',
-              plan: 'Pro',
-            })),
-          );
-        }
-        if (res.auditLog?.length) {
-          setAudit(
-            res.auditLog.map((a) => ({
-              id: a.id,
-              time: new Date(a.createdAt).toISOString().slice(11, 19) + ' UTC',
-              actor: a.userId ?? 'system',
-              action: a.action,
-              scope: String(a.details.scope ?? a.details.targetUserId ?? 'platform'),
-              reason: String(a.details.reason ?? ''),
-            })),
-          );
-        }
+        setUsers(res.users.map((u) => ({ ...u, status: 'unknown', plan: 'Unavailable' })));
+        setAudit(
+          res.auditLog.map((a) => ({
+            id: a.id,
+            time: new Date(a.createdAt).toISOString().slice(11, 19) + ' UTC',
+            actor: a.userId ?? 'system',
+            action: a.action,
+            scope: String(a.details.scope ?? a.details.targetUserId ?? 'platform'),
+            reason: String(a.details.reason ?? ''),
+          })),
+        );
         const ledRes = await apiFetch<{
           ledger: Array<{
             userId: string;
@@ -178,21 +82,21 @@ export default function AdminConsolePage() {
             entryHash: string;
           }>;
         }>('/admin/ledger');
-        if (ledRes.ledger?.length) {
-          setLedgerRows(
-            ledRes.ledger.map((l) => ({
-              user: l.userId.slice(0, 8),
-              plan: 'Monthly',
-              prevHwm: l.previousHigh,
-              endingEquity: l.endingEquity,
-              fee: l.fee,
-              hash: l.entryHash.slice(0, 12),
-            })),
-          );
-        }
+        setLedgerRows(
+          ledRes.ledger.map((l) => ({
+            user: l.userId.slice(0, 8),
+            plan: 'Monthly',
+            prevHwm: l.previousHigh,
+            endingEquity: l.endingEquity,
+            fee: l.fee,
+            hash: l.entryHash.slice(0, 12),
+          })),
+        );
         setApiConnected(true);
       } catch {
         setApiConnected(false);
+      } finally {
+        setLoading(false);
       }
     })();
   }, []);
@@ -200,9 +104,10 @@ export default function AdminConsolePage() {
   async function toggleGlobalKillSwitch() {
     setAdminError(null);
     const next = !platformKilled;
-    const reason =
-      killReason.trim() ||
-      (next ? 'Operator global halt' : 'Operator resumed platform');
+    const reason = killReason.trim();
+    if (!reason || !/^\d{6}$/.test(adminTotp)) {
+      return setAdminError('Enter an audit reason and a six-digit admin 2FA code.');
+    }
     if (apiConnected) {
       try {
         const res = await apiFetch<{
@@ -226,58 +131,47 @@ export default function AdminConsolePage() {
           },
           ...prev,
         ]);
-        return;
       } catch (err) {
         setAdminError(err instanceof Error ? err.message : 'Admin 2FA failed');
-        return;
       }
     }
-    setPlatformKilled(next);
-    setKillReason('');
-    setAudit((prev) => [
-      {
-        id: `aud-${Date.now()}`,
-        time: new Date().toISOString().slice(11, 19) + ' UTC',
-        actor: 'admin:preview',
-        action: next ? 'PLATFORM_KILL_SWITCH_ON' : 'PLATFORM_KILL_SWITCH_OFF',
-        scope: 'platform:all',
-        reason,
-      },
-      ...prev,
-    ]);
   }
 
   async function toggleUserPause(userId: string) {
     setAdminError(null);
     const target = users.find((u) => u.id === userId);
-    const nextPaused = target?.status === 'active';
-    if (apiConnected) {
-      try {
-        await apiFetch(`/admin/users/${userId}/kill-switch`, {
-          method: 'POST',
-          headers: { 'x-admin-totp': adminTotp },
-          body: JSON.stringify({
-            enabled: nextPaused,
-            reason: 'Manual operator intervention',
-          }),
-        });
-      } catch (err) {
-        setAdminError(err instanceof Error ? err.message : 'Admin 2FA failed');
-        return;
-      }
+    if (!target || target.status === 'unknown') {
+      return setAdminError(
+        'Current user pause state is unavailable. Use the API audit and account controls before changing it.',
+      );
+    }
+    const nextPaused = target.status === 'active';
+    if (!apiConnected || !/^\d{6}$/.test(adminTotp)) {
+      return setAdminError('Enter a six-digit admin 2FA code.');
+    }
+    try {
+      await apiFetch(`/admin/users/${userId}/kill-switch`, {
+        method: 'POST',
+        headers: { 'x-admin-totp': adminTotp },
+        body: JSON.stringify({
+          enabled: nextPaused,
+          reason: 'Manual operator intervention',
+        }),
+      });
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Admin 2FA failed');
+      return;
     }
     setUsers((prev) =>
       prev.map((u) =>
-        u.id === userId
-          ? { ...u, status: u.status === 'active' ? 'paused' : 'active' }
-          : u,
+        u.id === userId ? { ...u, status: u.status === 'active' ? 'paused' : 'active' } : u,
       ),
     );
     setAudit((prev) => [
       {
         id: `aud-${Date.now()}`,
         time: new Date().toISOString().slice(11, 19) + ' UTC',
-        actor: apiConnected ? 'admin:2fa-verified' : 'admin:preview',
+        actor: 'admin:2fa-verified',
         action: 'USER_KILL_SWITCH_TOGGLE',
         scope: `user:${userId}`,
         reason: 'Manual operator intervention',
@@ -290,362 +184,338 @@ export default function AdminConsolePage() {
     (u) => !search.trim() || u.email.toLowerCase().includes(search.toLowerCase()),
   );
 
-  return (
-    <section aria-labelledby="admin-heading">
-      {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          marginBottom: '1rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <h1 id="admin-heading" className="font-display" style={{ margin: 0, fontSize: '1.6rem' }}>
-              Admin Operations &amp; Risk Console
-            </h1>
-            <span className={`badge ${apiConnected ? 'badge-success' : 'badge-warning'}`}>
-              {apiConnected ? 'Live RBAC Admin Session' : 'Ops Preview Mode'}
-            </span>
+  const totpPercent = users.length
+    ? Math.round((users.filter((u) => u.totpEnabled).length / users.length) * 100)
+    : 0;
+  const totalFees = ledgerRows.reduce((sum, row) => sum + row.fee, 0);
+
+  if (loading) {
+    return (
+      <section className="page-shell" role="status">
+        <div className="bento-card">Loading admin operations…</div>
+      </section>
+    );
+  }
+
+  if (!apiConnected) {
+    return (
+      <section className="page-shell" role="alert">
+        <div className="bento-card" style={{ maxWidth: 520, margin: '1rem auto' }}>
+          <div className="security-lock-orb">
+            <LockIcon size={24} style={{ color: 'var(--accent-amber)' }} />
+            <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>Admin Locked</span>
           </div>
-          <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-            2FA-audited platform controls · Zero decrypted exchange keys accessible
+          <h1 style={{ textAlign: 'center', margin: '0 0 0.4rem' }}>Admin operations unavailable</h1>
+          <p className="muted" style={{ textAlign: 'center', marginBottom: '1rem' }}>
+            Sign in with an admin account to access 2FA-audited platform controls and the HWM ledger.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+              Retry Connection
+            </button>
           </div>
         </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="page-shell" aria-labelledby="admin-heading">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Operations Command Center</p>
+          <h1 id="admin-heading">Admin &amp; Risk Console</h1>
+          <p className="muted">2FA-audited controls · Zero decrypted exchange keys accessible.</p>
+        </div>
+        <span className={`badge ${platformKilled ? 'badge-danger' : 'badge-success'}`}>
+          <ShieldIcon size={14} />
+          <span>{platformKilled ? 'KILL SWITCH ARMED' : 'NORMAL OPS'}</span>
+        </span>
       </div>
 
-      {/* Platform Global Kill Switch Control Bar */}
       {adminError && (
         <div className="alert alert-danger" role="alert">
-          {adminError}
+          <span>{adminError}</span>
         </div>
       )}
-      <div
-        className="card"
-        style={{
-          marginBottom: '1rem',
-          borderColor: platformKilled ? 'var(--danger)' : 'var(--border)',
-          background: platformKilled ? 'var(--danger-bg)' : 'var(--surface)',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '0.85rem',
-          }}
-        >
+
+      {/* Top Bento Row (Image 3 Inspired: Income/Metrics + Security Lock + Radial Ring) */}
+      <div className="admin-bento-top">
+        <article className="bento-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '1rem' }}>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>
-              Platform Global Kill Switch:{' '}
-              <span className={`badge ${platformKilled ? 'badge-danger' : 'badge-success'}`}>
-                {platformKilled ? 'ENGAGED — ALL EXECUTION HALTED' : 'DISARMED — NORMAL OPS'}
-              </span>
+            <p className="eyebrow">HWM Commission Revenue</p>
+            <div className="tabular" style={{ fontSize: '2.1rem', fontWeight: 700, color: 'var(--accent-amber)', marginTop: '0.2rem' }}>
+              ${totalFees.toFixed(2)}
             </div>
-            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              Halts all new entries across every user and strategy immediately. Every toggle is recorded in the immutable audit log.
+            <p className="muted" style={{ marginTop: '0.2rem' }}>
+              {ledgerRows.length} hash-chained ledger {ledgerRows.length === 1 ? 'entry' : 'entries'} verified
+            </p>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div className="tx-bento-tile">
+              <span className="muted" style={{ fontSize: '0.74rem' }}>Registered Users</span>
+              <strong className="tabular" style={{ fontSize: '1.35rem' }}>{users.length}</strong>
+            </div>
+            <div className="tx-bento-tile">
+              <span className="muted" style={{ fontSize: '0.74rem' }}>Audit Events</span>
+              <strong className="tabular" style={{ fontSize: '1.35rem' }}>{audit.length}</strong>
             </div>
           </div>
+        </article>
 
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {apiConnected && (
-              <input
-                type="text"
-                aria-label="Admin 2FA code"
-                placeholder="2FA Code..."
-                value={adminTotp}
-                onChange={(e) => setAdminTotp(e.target.value)}
-                style={{
-                  padding: '0.5rem 0.85rem',
-                  borderRadius: '999px',
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg)',
-                  color: 'var(--text)',
-                  fontSize: '0.85rem',
-                  width: 120,
-                }}
-              />
-            )}
+        {/* Security Lock Global Kill Switch (Image 3) */}
+        <article className="bento-card" style={{ borderColor: platformKilled ? 'var(--danger)' : undefined }}>
+          <div className={`security-lock-orb${platformKilled ? ' armed' : ''}`}>
+            <LockIcon size={24} style={{ color: platformKilled ? 'var(--danger)' : 'var(--accent-amber)' }} />
+            <span style={{ fontSize: '0.7rem', fontWeight: 700 }}>
+              {platformKilled ? 'Halted' : 'Security Lock'}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gap: '0.55rem' }}>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Admin 2FA code"
+              placeholder="6-digit Admin 2FA code"
+              value={adminTotp}
+              onChange={(e) => setAdminTotp(e.target.value)}
+            />
             <input
               type="text"
               aria-label="Kill switch reason"
-              placeholder="Audit reason (optional)..."
+              placeholder="Audit reason (required)"
               value={killReason}
               onChange={(e) => setKillReason(e.target.value)}
-              style={{
-                padding: '0.5rem 0.85rem',
-                borderRadius: '999px',
-                border: '1px solid var(--border)',
-                background: 'var(--bg)',
-                color: 'var(--text)',
-                fontSize: '0.85rem',
-              }}
             />
             <button
               type="button"
               className={`btn ${platformKilled ? 'btn-primary' : 'btn-danger'}`}
-              onClick={toggleGlobalKillSwitch}
+              style={{ width: '100%' }}
+              onClick={() => setConfirmKillOpen(true)}
             >
-              {platformKilled ? 'Resume Platform' : 'Engage Global Kill Switch'}
+              {platformKilled ? 'Resume Platform Ops' : 'Engage Global Kill Switch'}
             </button>
           </div>
-        </div>
+        </article>
+
+        {/* Radial Ring Gauge (Image 3) */}
+        <article className="bento-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '0.75rem', textAlign: 'center' }}>
+          <p className="eyebrow">2FA Adoption</p>
+          <RadialRingGauge
+            percent={totpPercent}
+            label={`${totpPercent}%`}
+            sublabel="2FA Active"
+            color="#F5A623"
+          />
+          <p className="muted" style={{ fontSize: '0.78rem' }}>
+            {users.filter((u) => u.totpEnabled).length} of {users.length} accounts protected
+          </p>
+        </article>
       </div>
 
-      {/* System Telemetry KPIs */}
-      <div className="grid" style={{ marginBottom: '1rem' }}>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Registered Users</div>
-          <div className="kpi-value">{users.length}</div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--success)', marginTop: '0.2rem' }}>
-            75% TOTP 2FA Enrolled
+      {/* Bottom Bento Row: Activity Manager + Concentric Commission Bubbles (Image 3) */}
+      <div className="terminal-grid">
+        <article className="bento-card">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Activity Manager</p>
+              <h2 className="card-title">Platform Directory &amp; Logs</h2>
+            </div>
+            <div className="pill-tabs" role="tablist" aria-label="Admin views">
+              {(['users', 'ledger', 'audit', 'risk'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  className={`pill-tab${tab === t ? ' active' : ''}`}
+                  onClick={() => setTab(t)}
+                  style={{ textTransform: 'capitalize' }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Reconciliation Health</div>
-          <div className="kpi-value" style={{ color: 'var(--success)' }}>0 Drift</div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-            Last check: 14s ago · 60s cadence
-          </div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>HWM Commission (MTD)</div>
-          <div className="kpi-value">$670.80</div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-            0 charges on losing periods
-          </div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Credential Vault</div>
-          <div className="kpi-value">AES-256</div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--success)', marginTop: '0.2rem' }}>
-            0 Decrypted Keys Exposed
-          </div>
-        </div>
-      </div>
 
-      {/* Ops Navigation Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        {[
-          { id: 'users', label: 'Users & RBAC' },
-          { id: 'risk', label: 'Risk & Reconciliation' },
-          { id: 'ledger', label: 'HWM Commission Ledger' },
-          { id: 'audit', label: `Audit Log (${audit.length})` },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`btn ${tab === item.id ? 'btn-primary' : ''}`}
-            onClick={() => setTab(item.id as typeof tab)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+          {tab === 'users' && (
+            <>
+              <div style={{ position: 'relative', marginBottom: '0.9rem' }}>
+                <SearchIcon
+                  size={16}
+                  style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="search"
+                  aria-label="Search users"
+                  placeholder="Search user email…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  style={{ paddingLeft: '2.4rem' }}
+                />
+              </div>
 
-      {/* Tab 1: Users & RBAC */}
-      {tab === 'users' && (
-        <div className="card">
-          <div className="card-header" style={{ flexWrap: 'wrap' }}>
-            <h2 className="card-title">User Accounts &amp; Per-User Kill Switches</h2>
-            <input
-              type="search"
-              aria-label="Filter users by email"
-              placeholder="Search email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                padding: '0.45rem 0.85rem',
-                borderRadius: '999px',
-                border: '1px solid var(--border)',
-                background: 'var(--bg)',
-                color: 'var(--text)',
-                fontSize: '0.84rem',
-              }}
+              <div className="table-wrap desktop-table-only">
+                <table>
+                  <thead>
+                    <tr><th>Email</th><th>Role</th><th>2FA</th><th>Risk Profile</th><th>Action</th></tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td><strong>{u.email}</strong></td>
+                        <td><span className="badge">{u.role}</span></td>
+                        <td>
+                          <span className={`badge ${u.totpEnabled ? 'badge-success' : 'badge-warning'}`}>
+                            {u.totpEnabled ? 'Enabled' : 'Pending'}
+                          </span>
+                        </td>
+                        <td>{u.riskProfile ?? '—'}</td>
+                        <td>
+                          <button type="button" className="btn btn-secondary" style={{ minHeight: '2rem', padding: '0.25rem 0.75rem' }} onClick={() => void toggleUserPause(u.id)}>
+                            Toggle Pause
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-cards-only">
+                {filteredUsers.map((u) => (
+                  <div key={u.id} className="tx-bento-tile">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.86rem', overflowWrap: 'anywhere' }}>{u.email}</strong>
+                      <span className={`badge ${u.totpEnabled ? 'badge-success' : 'badge-warning'}`}>
+                        {u.totpEnabled ? '2FA' : 'No 2FA'}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: '0.76rem' }}>
+                      Role: {u.role} · Profile: {u.riskProfile ?? 'Unset'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === 'ledger' && (
+            <>
+              <div className="table-wrap desktop-table-only">
+                <table>
+                  <thead>
+                    <tr><th>User</th><th>Prev HWM</th><th>Ending</th><th>Fee</th><th>SHA-256</th></tr>
+                  </thead>
+                  <tbody>
+                    {ledgerRows.length === 0 ? (
+                      <tr><td colSpan={5} className="muted">No commission entries recorded yet.</td></tr>
+                    ) : (
+                      ledgerRows.map((row) => (
+                        <tr key={row.hash}>
+                          <td className="tabular">{row.user}</td>
+                          <td className="tabular">${row.prevHwm.toFixed(2)}</td>
+                          <td className="tabular">${row.endingEquity.toFixed(2)}</td>
+                          <td className="tabular" style={{ color: 'var(--accent-amber)', fontWeight: 700 }}>${row.fee.toFixed(2)}</td>
+                          <td><code className="tabular">{row.hash}…</code></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="tx-bento-grid mobile-cards-only">
+                {ledgerRows.length === 0 ? (
+                  <p className="muted">No commission entries recorded yet.</p>
+                ) : (
+                  ledgerRows.map((row) => (
+                    <div key={row.hash} className="tx-bento-tile">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong className="tabular">{row.user}</strong>
+                        <span className="badge badge-warning tabular">${row.fee.toFixed(2)}</span>
+                      </div>
+                      <div className="muted" style={{ fontSize: '0.75rem' }}>
+                        HWM ${row.prevHwm.toFixed(0)} → ${row.endingEquity.toFixed(0)}
+                      </div>
+                      <code className="tabular" style={{ fontSize: '0.7rem' }}>{row.hash}…</code>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === 'audit' && (
+            <div>
+              {audit.length === 0 ? (
+                <p className="muted">No audit events recorded.</p>
+              ) : (
+                audit.slice(0, 15).map((entry) => (
+                  <div key={entry.id} className="list-row">
+                    <span>
+                      <strong>{entry.action}</strong>
+                      <small className="muted">{entry.scope} · {entry.reason || 'No note'}</small>
+                    </span>
+                    <span className="badge tabular">{entry.time}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'risk' && (
+            <div>
+              <div className="list-row">
+                <span><strong>Credential Vault Isolation</strong><small className="muted">Envelope AES-256-GCM keys never decrypted in API responses</small></span>
+                <span className="badge badge-success">Enforced</span>
+              </div>
+              <div className="list-row">
+                <span><strong>Dual-Approval Ledger Adjustments</strong><small className="muted">Second admin required to approve manual HWM adjustments</small></span>
+                <span className="badge badge-success">Active</span>
+              </div>
+              <div className="list-row">
+                <span><strong>Paper-First Default</strong><small className="muted">All new accounts start in simulated paper mode</small></span>
+                <span className="badge badge-warning">Strict</span>
+              </div>
+            </div>
+          )}
+        </article>
+
+        {/* Concentric Commission Tiers Card (Image 3) */}
+        <article className="bento-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          <div>
+            <p className="eyebrow">HWM Fee Structure</p>
+            <h2 className="card-title" style={{ marginBottom: '0.75rem' }}>Commission Tiers</h2>
+            <ConcentricProfitBubbles
+              tiers={[
+                { label: 'Starter', value: '15% HWM' },
+                { label: 'Pro', value: '10% HWM' },
+                { label: 'Elite', value: '5% HWM' },
+                { label: 'MTD', value: `$${totalFees.toFixed(0)}` },
+              ]}
             />
           </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Plan</th>
-                  <th>2FA</th>
-                  <th>Risk Profile</th>
-                  <th>Execution</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.map((u) => (
-                  <tr key={u.id}>
-                    <td><strong>{u.email}</strong></td>
-                    <td>
-                      <span className={`badge ${u.role === 'admin' ? 'badge-warning' : ''}`}>
-                        {u.role}
-                      </span>
-                    </td>
-                    <td>{u.plan}</td>
-                    <td>
-                      <span className={`badge ${u.totpEnabled ? 'badge-success' : 'badge-danger'}`}>
-                        {u.totpEnabled ? '2FA On' : 'Off'}
-                      </span>
-                    </td>
-                    <td>{u.riskProfile ?? 'unset'}</td>
-                    <td>
-                      <span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-warning'}`}>
-                        {u.status}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => toggleUserPause(u.id)}
-                      >
-                        {u.status === 'active' ? 'Pause User' : 'Resume'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 2: Risk & Reconciliation */}
-      {tab === 'risk' && (
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Venue Reconciliation &amp; Circuit Breakers</h2>
-            <span className="badge badge-success">All Venues Healthy</span>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Venue</th>
-                  <th>Mode</th>
-                  <th>Clock Skew</th>
-                  <th>Position Drift</th>
-                  <th>Spread Guard</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Bybit</strong></td>
-                  <td>Sandbox</td>
-                  <td className="tabular">18 ms</td>
-                  <td className="tabular">0.0000</td>
-                  <td>Active (&lt; 25 bps)</td>
-                  <td><span className="badge badge-success">Synced</span></td>
-                </tr>
-                <tr>
-                  <td><strong>OKX</strong></td>
-                  <td>Sandbox</td>
-                  <td className="tabular">24 ms</td>
-                  <td className="tabular">0.0000</td>
-                  <td>Active (&lt; 25 bps)</td>
-                  <td><span className="badge badge-success">Synced</span></td>
-                </tr>
-                <tr>
-                  <td><strong>Paper Broker</strong></td>
-                  <td>Simulated</td>
-                  <td className="tabular">0 ms</td>
-                  <td className="tabular">0.0000</td>
-                  <td>Simulated 5 bps</td>
-                  <td><span className="badge badge-success">Synced</span></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 3: HWM Commission Ledger */}
-      {tab === 'ledger' && (
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">High-Water-Mark (HWM) Commission Ledger</h2>
-            <span className="badge">Hash-Chained · Deposit Neutral</span>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Plan</th>
-                  <th>Previous HWM</th>
-                  <th>Ending Equity</th>
-                  <th>Commission Fee</th>
-                  <th>Ledger Hash</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ledgerRows.map((row) => (
-                  <tr key={row.hash}>
-                    <td><strong>{row.user}</strong></td>
-                    <td>{row.plan}</td>
-                    <td className="tabular">${row.prevHwm.toLocaleString()}</td>
-                    <td className="tabular">${row.endingEquity.toLocaleString()}</td>
-                    <td className="tabular">
-                      <span className={`badge ${row.fee > 0 ? 'badge-success' : ''}`}>
-                        ${row.fee.toFixed(2)}
-                      </span>
-                    </td>
-                    <td className="font-mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                      {row.hash}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 4: Audit Log */}
-      {tab === 'audit' && (
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Immutable Security &amp; Risk Audit Log</h2>
-            <span className="badge">Append-Only</span>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Timestamp</th>
-                  <th>Actor</th>
-                  <th>Action</th>
-                  <th>Scope</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {audit.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="tabular">{entry.time}</td>
-                    <td className="font-mono" style={{ fontSize: '0.8rem' }}>{entry.actor}</td>
-                    <td><span className="badge">{entry.action}</span></td>
-                    <td className="font-mono" style={{ fontSize: '0.8rem' }}>{entry.scope}</td>
-                    <td>{entry.reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+          <p className="muted" style={{ fontSize: '0.78rem', textAlign: 'center', marginTop: '0.5rem' }}>
+            Deposit &amp; withdrawal neutral · SHA-256 hash-chained audit trail.
+          </p>
+        </article>
+      </div>
+      <ConfirmSheet
+        open={confirmKillOpen}
+        title={platformKilled ? 'Resume Platform Execution?' : 'Engage Global Kill Switch?'}
+        description={
+          platformKilled
+            ? 'This will disarm the global kill switch and allow automated strategies to resume.'
+            : 'This immediately halts all new entries across every user and strategy and writes a 2FA-audited event.'
+        }
+        confirmLabel={platformKilled ? 'Resume Platform' : 'Engage Kill Switch'}
+        tone={platformKilled ? 'primary' : 'danger'}
+        onCancel={() => setConfirmKillOpen(false)}
+        onConfirm={async () => {
+          await toggleGlobalKillSwitch();
+          setConfirmKillOpen(false);
+        }}
+      />
     </section>
   );
 }

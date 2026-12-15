@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { getPlan } from './billing/plans.js';
 import type { Envelope } from '@plexi/core';
 import type {
   ApiStore,
@@ -22,6 +23,10 @@ import type {
   TelegramSettingsRecord,
   UserRecord,
   UserRole,
+  CopyTradeRecord,
+  WalletRecommendationRecord,
+  FeePolicyRecord,
+  SolanaTransactionRecord,
 } from './store.js';
 
 interface StoredAuthToken {
@@ -57,6 +62,7 @@ export class MemoryApiStore implements ApiStore {
     { id: '00000000-0000-4000-8000-000000000012', slug: 'two_ma_aos', name: '2MAAOS (Dual MA + Andean)' },
     { id: '00000000-0000-4000-8000-000000000013', slug: 'meme_momentum', name: 'Solana Meme Volume Breakout' },
     { id: '00000000-0000-4000-8000-000000000014', slug: 'meme_sniper_pullback', name: 'Solana Meme Sniper Pullback' },
+    { id: '00000000-0000-4000-8000-000000000015', slug: 'copy_trade', name: 'Solana Copy Trade' },
   ];
   private bots = new Map<string, BotRecord>();
   private positions: PositionRecord[] = [];
@@ -76,6 +82,10 @@ export class MemoryApiStore implements ApiStore {
   private commissionLedger: CommissionLedgerRecord[] = [];
   private rebates: RebateRecord[] = [];
   private reconciliations: ReconciliationRecord[] = [];
+  private solanaTransactions: SolanaTransactionRecord[] = [];
+  private copyTrades: CopyTradeRecord[] = [];
+  private walletRecommendations: WalletRecommendationRecord[] = [];
+  private feePolicies: FeePolicyRecord[] = [];
   public dataRequests: Array<{ userId: string; kind: 'export' | 'delete'; createdAt: Date }> = [];
 
   async createUser(input: {
@@ -346,6 +356,47 @@ export class MemoryApiStore implements ApiStore {
     }
     return { ...account };
   }
+  async getExchangeCredentialEnvelope(userId: string, accountId: string): Promise<Envelope | null> {
+    const account = this.accounts.get(accountId);
+    return account?.userId === userId ? this.credentials.get(accountId) ?? null : null;
+  }
+
+  async listSolanaTransactions(userId: string): Promise<SolanaTransactionRecord[]> {
+    return this.solanaTransactions.filter((x) => x.userId === userId).map((x) => ({ ...x }));
+  }
+  async createSolanaTransaction(input: Omit<SolanaTransactionRecord, 'id' | 'createdAt'>): Promise<SolanaTransactionRecord> {
+    const existing = this.solanaTransactions.find((x) => x.userId === input.userId && x.idempotencyKey === input.idempotencyKey);
+    if (existing) return { ...existing };
+    const row = { ...input, id: randomUUID(), createdAt: new Date() };
+    this.solanaTransactions.push(row);
+    return { ...row };
+  }
+  async listCopyTrades(userId: string): Promise<CopyTradeRecord[]> {
+    return this.copyTrades.filter((x) => x.userId === userId).map((x) => ({ ...x, allowedMints: [...x.allowedMints], blockedMints: [...x.blockedMints] }));
+  }
+  async createCopyTrade(input: Omit<CopyTradeRecord, 'id' | 'createdAt'>): Promise<CopyTradeRecord> {
+    const row = { ...input, id: randomUUID(), createdAt: new Date(), allowedMints: [...input.allowedMints], blockedMints: [...input.blockedMints] };
+    this.copyTrades.push(row);
+    return { ...row };
+  }
+  async updateCopyTrade(userId: string, id: string, patch: Partial<Pick<CopyTradeRecord, 'status' | 'sizingMode' | 'sizingValue' | 'maxPerTrade' | 'maxDaily' | 'maxSlippageBps' | 'allowedMints' | 'blockedMints'>>): Promise<CopyTradeRecord | null> {
+    const row = this.copyTrades.find((x) => x.userId === userId && x.id === id);
+    if (!row) return null;
+    Object.assign(row, patch);
+    return { ...row, allowedMints: [...row.allowedMints], blockedMints: [...row.blockedMints] };
+  }
+  async getLatestWalletRecommendations(network: string): Promise<WalletRecommendationRecord | null> {
+    return this.walletRecommendations.filter((x) => x.network === network).sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime())[0] ?? null;
+  }
+  async saveWalletRecommendations(input: Omit<WalletRecommendationRecord, 'id'>): Promise<WalletRecommendationRecord> {
+    const row = { ...input, id: randomUUID() };
+    this.walletRecommendations.push(row);
+    return row;
+  }
+  async listFeePolicies(product?: FeePolicyRecord['product']): Promise<FeePolicyRecord[]> { return this.feePolicies.filter((x) => !product || x.product === product).sort((a,b) => b.createdAt.getTime()-a.createdAt.getTime()).map((x)=>({...x})); }
+  async createFeePolicy(input: Omit<FeePolicyRecord, 'id'|'createdAt'|'approvedBy'|'status'|'version'>): Promise<FeePolicyRecord> { const version = this.feePolicies.filter((x)=>x.product===input.product).length+1; const row={...input,id:randomUUID(),version,status:'pending' as const,approvedBy:null,createdAt:new Date()}; this.feePolicies.push(row); return {...row}; }
+  async approveFeePolicy(id:string,adminId:string):Promise<FeePolicyRecord|null>{const row=this.feePolicies.find(x=>x.id===id);if(!row||row.status!=='pending')return null;if(row.createdBy===adminId)throw new Error('Dual approval requires a different admin');for(const x of this.feePolicies)if(x.product===row.product&&x.status==='active')x.status='retired';row.status='active';row.approvedBy=adminId;return {...row};}
+  async retireFeePolicy(id:string,_adminId:string):Promise<FeePolicyRecord|null>{void _adminId;const row=this.feePolicies.find(x=>x.id===id);if(!row)return null;row.status='retired';return {...row};}
 
   getStoredEnvelope(accountId: string): Envelope | undefined {
     return this.credentials.get(accountId);
@@ -555,7 +606,15 @@ export class MemoryApiStore implements ApiStore {
   }
 
   async getActiveSubscription(userId: string): Promise<SubscriptionRecord | null> {
-    return this.subscriptions.get(userId) ?? null;
+    return [...this.subscriptions.values()].filter((s) => s.userId === userId)
+      .sort((a, b) => {
+        const rank = (s: SubscriptionRecord) => (['active', 'trialing', 'past_due'].includes(s.status) || (s.status === 'canceled' && s.cancelAtPeriodEnd)) && s.currentPeriodEnd > new Date() ? 1 : 0;
+        return rank(b) - rank(a) || b.createdAt.getTime() - a.createdAt.getTime();
+      })[0] ?? null;
+  }
+  async getPendingSubscription(userId: string): Promise<SubscriptionRecord | null> {
+    return [...this.subscriptions.values()].filter((s) => s.userId === userId && s.status === 'pending')
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null;
   }
 
   async upsertSubscription(input: {
@@ -569,7 +628,7 @@ export class MemoryApiStore implements ApiStore {
     cancelAtPeriodEnd?: boolean;
     retryCount?: number;
   }): Promise<SubscriptionRecord> {
-    const existing = this.subscriptions.get(input.userId);
+    const existing = this.subscriptions.get(`${input.provider}:${input.externalId}`);
     const now = new Date();
     const record: SubscriptionRecord = {
       id: existing?.id ?? randomUUID(),
@@ -588,7 +647,7 @@ export class MemoryApiStore implements ApiStore {
       retryCount: input.retryCount ?? 0,
       createdAt: existing?.createdAt ?? now,
     };
-    this.subscriptions.set(input.userId, record);
+    this.subscriptions.set(`${input.provider}:${input.externalId}`, record);
     return { ...record };
   }
 
@@ -601,9 +660,34 @@ export class MemoryApiStore implements ApiStore {
     this.webhookEvents.add(key);
     return true;
   }
+  async applyBillingEvent(input: {
+    provider: 'stripe' | 'paystack'; eventId: string; eventType: string;
+    payload: Record<string, unknown>; checkoutId?: string; subscriptionId?: string;
+    userId?: string; status: 'active' | 'past_due' | 'canceled' | 'noop';
+    paidAmountMinor?: number; paidCurrency?: string;
+    periodEnd?: Date;
+  }): Promise<'applied' | 'duplicate' | 'unmatched'> {
+    const key = `${input.provider}:${input.eventId}`;
+    if (this.webhookEvents.has(key)) return 'duplicate';
+    const sub = [...this.subscriptions.values()].find((s) => s.provider === input.provider &&
+      (s.externalId === input.checkoutId || s.externalId === input.subscriptionId));
+    if (!sub || (input.userId && sub.userId !== input.userId)) return 'unmatched';
+    if (sub.status === 'pending' && Date.now() - sub.createdAt.getTime() >= 24 * 3600_000) return 'unmatched';
+    if (input.provider === 'paystack' && input.status === 'active' &&
+      (input.paidCurrency !== sub.currency || input.paidAmountMinor !== Math.round(getPlan(sub.plan).monthlyPrice[sub.currency as 'USD' | 'EUR' | 'NGN'] * 100))) return 'unmatched';
+    if (input.status !== 'noop') {
+      this.subscriptions.delete(`${sub.provider}:${sub.externalId}`);
+      this.subscriptions.set(`${sub.provider}:${input.subscriptionId ?? sub.externalId}`, { ...sub, externalId: input.subscriptionId ?? sub.externalId, status: input.status,
+        cancelAtPeriodEnd: input.status === 'canceled' ? true : sub.cancelAtPeriodEnd,
+        currentPeriodEnd: input.periodEnd ?? sub.currentPeriodEnd,
+        graceUntil: input.status === 'past_due' ? new Date(Date.now() + 3 * 86400_000) : null });
+    }
+    this.webhookEvents.add(key);
+    return 'applied';
+  }
 
   async listInvoices(userId: string): Promise<InvoiceRecord[]> {
-    const sub = this.subscriptions.get(userId);
+    const sub = await this.getActiveSubscription(userId);
     if (!sub) return [];
     return this.invoices.filter((i) => i.subscriptionId === sub.id);
   }

@@ -4,36 +4,62 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, getToken, setToken } from '../lib/api';
+import {
+  AdminIcon,
+  BookIcon,
+  BotIcon,
+  CardBillingIcon,
+  ExchangeIcon,
+  GridMoreIcon,
+  HomeIcon,
+  LogOutIcon,
+  MoonIcon,
+  RocketIcon,
+  ShieldIcon,
+  SparkleIcon,
+  SunIcon,
+  WalletIcon,
+} from './ui/Icons';
 
-const USER_LINKS = [
-  { href: '/dashboard', label: 'Trading Terminal', tag: 'LIVE' },
-  { href: '/strategies', label: 'Strategies & Studio' },
-  { href: '/exchanges', label: 'Exchanges & Keys' },
-  { href: '/risk', label: 'Risk & Telegram' },
-  { href: '/onboarding', label: 'Onboarding & 2FA' },
-  { href: '/journal', label: 'Trade Journal' },
-  { href: '/billing', label: 'Billing & Plans' },
-  { href: '/legal', label: 'Legal & Compliance' },
-];
+const PRIMARY_LINKS = [
+  { href: '/dashboard', label: 'Dashboard', shortLabel: 'Home', icon: HomeIcon },
+  { href: '/strategies', label: 'Strategies', shortLabel: 'Bots', icon: BotIcon },
+  { href: '/wallets', label: 'Wallets', shortLabel: 'Wallets', icon: WalletIcon },
+  { href: '/risk', label: 'Risk & Alerts', shortLabel: 'Risk', icon: ShieldIcon },
+] as const;
 
-const TICKERS = [
-  { pair: 'BTC/USD', price: '97,420.50', change: '+2.84%', up: true },
-  { pair: 'ETH/USD', price: '3,618.20', change: '+1.92%', up: true },
-  { pair: 'SOL/USD', price: '234.15', change: '+5.14%', up: true },
-  { pair: 'AVAX/USD', price: '49.82', change: '-0.74%', up: false },
-  { pair: 'ARB/USD', price: '1.142', change: '+3.21%', up: true },
-  { pair: 'OP/USD', price: '2.485', change: '+1.45%', up: true },
-  { pair: 'SUI/USD', price: '4.120', change: '+6.08%', up: true },
-  { pair: 'BONK/SOL', price: '0.000038', change: '+18.40%', up: true },
-  { pair: 'WIF/SOL', price: '3.140', change: '+11.25%', up: true },
-  { pair: 'POPCAT/SOL', price: '1.420', change: '-4.12%', up: false },
-];
+const SECONDARY_LINKS = [
+  { href: '/onboarding', label: 'Onboarding', icon: RocketIcon },
+  { href: '/setup', label: 'Setup Checklist', icon: SparkleIcon },
+  { href: '/exchanges', label: 'Exchanges', icon: ExchangeIcon },
+  { href: '/recommendations', label: 'Wallet Ideas', icon: SparkleIcon },
+  { href: '/journal', label: 'Trade Journal', icon: BookIcon },
+  { href: '/billing', label: 'Billing & Plans', icon: CardBillingIcon },
+  { href: '/legal', label: 'Legal & Privacy', icon: ShieldIcon },
+] as const;
+
+const ROUTE_TITLES: Record<string, string> = {
+  '/dashboard': 'Dashboard',
+  '/strategies': 'Strategies',
+  '/wallets': 'Wallets',
+  '/wallets/transactions': 'Activity',
+  '/risk': 'Risk Score',
+  '/onboarding': 'Onboarding',
+  '/setup': 'Get Started',
+  '/exchanges': 'Exchanges',
+  '/recommendations': 'Wallet Ideas',
+  '/journal': 'Journal',
+  '/billing': 'Billing',
+  '/legal': 'Legal',
+  '/admin': 'Admin Ops',
+};
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isMarketing = pathname === '/';
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [signedIn, setSignedIn] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
     if (isMarketing) {
@@ -76,153 +102,255 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const pageTitle =
+    ROUTE_TITLES[pathname] ??
+    (pathname.startsWith('/wallets/') ? 'Wallet Detail' : 'Plexi Terminal');
+
+  const isMoreActive =
+    SECONDARY_LINKS.some((item) => pathname === item.href) || pathname === '/admin';
+
   return (
     <>
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      {/* Live CoinGecko / GMGN style market ticker tape */}
-      <div className="ticker-bar" aria-label="Market prices">
-        <div className="ticker-track">
-          {[...TICKERS, ...TICKERS].map((t, i) => (
-            <span
-              key={`${t.pair}-${i}`}
-              className="tabular"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
-            >
-              <strong>{t.pair}</strong>
-              <span>${t.price}</span>
-              <span style={{ color: t.up ? 'var(--success)' : 'var(--danger)' }}>
-                {t.change}
-              </span>
-            </span>
-          ))}
-        </div>
-      </div>
-
       <div className="app-layout">
+        {/* Desktop Obsidian Left Sidebar (Image 2 Reference) */}
         <aside className="app-sidebar" aria-label="Workspace navigation">
           <div>
-            <Link
-              href="/"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.6rem',
-                fontWeight: 700,
-                fontSize: '1.15rem',
-                marginBottom: '1.25rem',
-                padding: '0 0.4rem',
-              }}
-              className="font-display"
-            >
-              <span className="mkt-logo-mark" style={{ width: '2rem', height: '2rem', fontSize: '0.95rem' }}>
-                P
-              </span>
-              Plexi Bot
+            <Link href="/" className="sidebar-brand">
+              <span className="sidebar-logo-orb">P</span>
+              <span>Plexi Bot</span>
             </Link>
 
-            <div
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: 700,
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                color: 'var(--text-muted)',
-                padding: '0 0.75rem 0.4rem',
-              }}
-            >
-              User Workspace
-            </div>
+            <div className="sidebar-section-label">Core Terminal</div>
             <nav className="sidebar-nav">
-              {USER_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="sidebar-link"
-                  aria-current={pathname === item.href ? 'page' : undefined}
-                >
-                  <span>{item.label}</span>
-                  {item.tag && <span className="badge badge-success">{item.tag}</span>}
-                </Link>
-              ))}
+              {PRIMARY_LINKS.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  pathname === item.href ||
+                  (item.href === '/wallets' && pathname.startsWith('/wallets/'));
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="sidebar-link"
+                    aria-current={active ? 'page' : undefined}
+                  >
+                    <span className="sidebar-link-inner">
+                      <Icon size={18} className="sidebar-icon" />
+                      <span>{item.label}</span>
+                    </span>
+                  </Link>
+                );
+              })}
             </nav>
 
-            <div
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: 700,
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                color: 'var(--text-muted)',
-                padding: '1.25rem 0.75rem 0.4rem',
-              }}
-            >
-              Operations
-            </div>
+            <div className="sidebar-section-label">Workspace</div>
+            <nav className="sidebar-nav">
+              {SECONDARY_LINKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="sidebar-link"
+                    aria-current={pathname === item.href ? 'page' : undefined}
+                  >
+                    <span className="sidebar-link-inner">
+                      <Icon size={18} className="sidebar-icon" />
+                      <span>{item.label}</span>
+                    </span>
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="sidebar-section-label">Operations</div>
             <nav className="sidebar-nav">
               <Link
                 href="/admin"
                 className="sidebar-link"
                 aria-current={pathname === '/admin' ? 'page' : undefined}
               >
-                <span>Admin Console</span>
+                <span className="sidebar-link-inner">
+                  <AdminIcon size={18} className="sidebar-icon" />
+                  <span>Admin Console</span>
+                </span>
                 <span className="badge badge-warning">OPS</span>
-              </Link>
-              <Link href="/" className="sidebar-link">
-                <span>Marketing Site ↗</span>
               </Link>
             </nav>
           </div>
 
-          <div
-            className="card"
-            style={{ padding: '0.85rem', background: 'var(--surface-alt)', borderRadius: '0.75rem' }}
-          >
-            <div style={{ fontSize: '0.76rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-              Safety Engine Active
+          <div className="sidebar-footer-card">
+            <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '0.2rem' }}>
+              Paper-First Guard Active
             </div>
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-              Paper-first mode · Withdrawal-disabled keys · 1-min reconciliation
-            </div>
-          </div>
-        </aside>
-
-        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <header className="app-topbar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <span className="badge badge-success">● Engine Ready</span>
-              <span className="badge badge-warning">Paper Mode Default</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <p className="muted" style={{ fontSize: '0.74rem' }}>
+              Hard risk gates enforce stop-loss &amp; daily loss limits on every strategy.
+            </p>
+            {signedIn && (
               <button
                 type="button"
                 className="btn"
-                onClick={toggleTheme}
-                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                onClick={logout}
+                style={{ width: '100%', marginTop: '0.75rem', minHeight: '2.2rem', fontSize: '0.8rem' }}
               >
-                {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+                <LogOutIcon size={15} />
+                <span>Log out</span>
               </button>
-              {signedIn && (
-                <button type="button" className="btn" onClick={logout}>
-                  Sign out
+            )}
+          </div>
+        </aside>
+
+        {/* Main Framed Bento Workspace */}
+        <div className="app-workspace">
+          <div className="app-frame">
+            <header className="app-topbar">
+              <div className="topbar-left">
+                <Link href="/dashboard" className="topbar-avatar" aria-label="Plexi Home">
+                  PB
+                </Link>
+                <span className="topbar-page-title">{pageTitle}</span>
+              </div>
+
+              <div className="topbar-actions">
+                <span className="badge badge-warning" aria-label="Execution mode">
+                  Paper default
+                </span>
+                <button
+                  type="button"
+                  className="icon-pill-btn"
+                  onClick={toggleTheme}
+                  aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                  title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                >
+                  {theme === 'light' ? <MoonIcon size={17} /> : <SunIcon size={17} />}
                 </button>
-              )}
-            </div>
-          </header>
+                {signedIn && (
+                  <button
+                    type="button"
+                    className="icon-pill-btn"
+                    onClick={logout}
+                    aria-label="Sign out"
+                    title="Sign out"
+                  >
+                    <LogOutIcon size={17} />
+                  </button>
+                )}
+              </div>
+            </header>
 
-          <main id="main-content" className="app-main">
-            {children}
-          </main>
+            <main id="main-content" className="app-main">
+              {children}
+            </main>
 
-          <footer className="footer">
-            Trading involves substantial risk of loss. Plexi Bot provides
-            automation tools, not investment advice, and past or simulated
-            performance does not guarantee future results.
-          </footer>
+            <footer className="footer">
+              Trading involves substantial risk of loss. Plexi Bot provides
+              automation tools, not investment advice, and past or simulated
+              performance does not guarantee future results.
+            </footer>
+          </div>
         </div>
       </div>
+
+      {/* Mobile Floating Frosted-Glass Bottom Pill Dock (Image 1 Reference) */}
+      <div className="mobile-pill-dock-wrap">
+        <nav className="mobile-pill-dock" aria-label="Mobile primary navigation">
+          {PRIMARY_LINKS.map((item) => {
+            const Icon = item.icon;
+            const active =
+              pathname === item.href ||
+              (item.href === '/wallets' && pathname.startsWith('/wallets/'));
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="dock-item"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setSheetOpen(false)}
+              >
+                <Icon size={19} />
+                <span>{item.shortLabel}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            className={`dock-item${sheetOpen || isMoreActive ? ' active' : ''}`}
+            aria-expanded={sheetOpen}
+            aria-controls="mobile-more-sheet"
+            onClick={() => setSheetOpen((open) => !open)}
+          >
+            <GridMoreIcon size={19} />
+            <span>More</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Mobile Slide-Up Bottom Sheet */}
+      {sheetOpen && (
+        <div className="mobile-sheet-backdrop" onClick={() => setSheetOpen(false)}>
+          <nav
+            id="mobile-more-sheet"
+            className="mobile-sheet"
+            aria-label="More workspace routes"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mobile-sheet-handle" />
+            <div className="section-heading" style={{ marginBottom: '0.85rem' }}>
+              <div>
+                <p className="eyebrow">Plexi Workspace</p>
+                <strong style={{ fontSize: '1.05rem' }}>All Modules</strong>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: '2.1rem', padding: '0.35rem 0.85rem' }}
+                onClick={() => setSheetOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="mobile-sheet-grid">
+              {SECONDARY_LINKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="mobile-sheet-item"
+                    aria-current={pathname === item.href ? 'page' : undefined}
+                    onClick={() => setSheetOpen(false)}
+                  >
+                    <Icon size={18} />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+              <Link
+                href="/admin"
+                className="mobile-sheet-item"
+                aria-current={pathname === '/admin' ? 'page' : undefined}
+                onClick={() => setSheetOpen(false)}
+              >
+                <AdminIcon size={18} />
+                <span>Admin Ops</span>
+              </Link>
+              <Link
+                href="/"
+                className="mobile-sheet-item"
+                onClick={() => setSheetOpen(false)}
+              >
+                <RocketIcon size={18} />
+                <span>Marketing ↗</span>
+              </Link>
+            </div>
+          </nav>
+        </div>
+      )}
     </>
   );
 }

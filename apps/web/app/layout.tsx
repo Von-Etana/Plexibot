@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { JetBrains_Mono, Plus_Jakarta_Sans, Space_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
 import './globals.css';
@@ -26,6 +26,13 @@ export const metadata: Metadata = {
   title: 'Plexi Bot — Algorithmic Trading Terminal & Risk Engine',
   description:
     'Institutional-grade automated trading, hard risk gates, paper-first execution, and Telegram control.',
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#060608',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

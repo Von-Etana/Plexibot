@@ -1,6 +1,14 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
+function resolveApiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
+    return 'http://127.0.0.1:3001';
+  }
+  return API_URL;
+}
+
 export function getToken(): string | null {
   if (typeof window === 'undefined') return null;
   return window.localStorage.getItem('plexi_session');
@@ -24,7 +32,7 @@ export async function apiFetch<T>(
   if (token) {
     headers.set('authorization', `Bearer ${token}`);
   }
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  const res = await fetch(`${resolveApiBase()}${path}`, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(

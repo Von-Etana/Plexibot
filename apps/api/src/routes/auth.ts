@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { OAuth2Client } from 'google-auth-library';
 import {
   generateRecoveryCodes,
   generateTotpSecret,
@@ -25,10 +26,30 @@ const loginSchema = z.object({
   recoveryCode: z.string().optional(),
 });
 
-const googleSchema = z.object({
-  email: z.string().email(),
-  googleSub: z.string().min(1),
-});
+const googleSchema = z.object({ idToken: z.string().min(1) });
+const googleClient = new OAuth2Client();
+async function verifiedGoogleIdentity(idToken: string) {
+  const audience = process.env.GOOGLE_CLIENT_ID;
+  if (!audience) throw new Error('Google sign-in is not configured');
+  const ticket = await googleClient.verifyIdToken({ idToken, audience });
+  const payload = ticket.getPayload();
+  if (!payload?.sub || !payload.email || !payload.email_verified ||
+      !['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) {
+    throw new Error('Invalid Google identity');
+  }
+  return { email: payload.email, sub: payload.sub };
+}
+async function sendAuthEmail(to: string, subject: string, url: string) {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.AUTH_EMAIL_FROM;
+  if (!key || !from) throw new Error('Email delivery is not configured');
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [to], subject, text: url }),
+  });
+  if (!response.ok) throw new Error('Email delivery failed');
+}
 
 const tokenSchema = z.object({ token: z.string().min(1) });
 const resetSchema = z.object({
@@ -54,11 +75,18 @@ function sanitizeUser(user: UserRecord) {
   };
 }
 
+export interface AuthRouteOptions {
+  verifyGoogleToken?: (idToken: string) => Promise<{ email: string; sub: string }>;
+  sendEmail?: (to: string, subject: string, url: string) => Promise<void>;
+}
 export function registerAuthRoutes(
   app: FastifyInstance,
   store: ApiStore,
   guards: ReturnType<typeof createAuthGuards>,
+  options: AuthRouteOptions = {},
 ) {
+  const verifyGoogle = options.verifyGoogleToken ?? verifiedGoogleIdentity;
+  const sendEmail = options.sendEmail ?? sendAuthEmail;
   const sessionTtlMs = 7 * 24 * 60 * 60 * 1000;
 
   async function issueSession(userId: string, rotatedFrom?: string | null) {
@@ -73,6 +101,9 @@ export function registerAuthRoutes(
   }
 
   app.post('/auth/register', async (req, res) => {
+    if (!options.sendEmail && (!process.env.RESEND_API_KEY || !process.env.AUTH_EMAIL_FROM)) {
+      return res.code(503).send({ error: 'Registration email is unavailable' });
+    }
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.code(400).send({ error: 'Invalid registration payload' });
@@ -93,11 +124,11 @@ export function registerAuthRoutes(
       tokenHash: hashToken(verifyToken),
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
+    await sendEmail(user.email, 'Verify your Plexi email', `${process.env.WEB_URL ?? 'http://localhost:3000'}/onboarding?verify=${encodeURIComponent(verifyToken)}`);
     const { rawToken } = await issueSession(user.id);
     return res.code(201).send({
       user: sanitizeUser(user),
       sessionToken: rawToken,
-      verificationToken: verifyToken,
     });
   });
 
@@ -140,23 +171,37 @@ export function registerAuthRoutes(
     if (!parsed.success) {
       return res.code(400).send({ error: 'Invalid Google sign-in payload' });
     }
-    let user = await store.findUserByGoogleSub(parsed.data.googleSub);
+    let identity: { email: string; sub: string };
+    try { identity = await verifyGoogle(parsed.data.idToken); }
+    catch { return res.code(401).send({ error: 'Invalid Google identity' }); }
+    let user = await store.findUserByGoogleSub(identity.sub);
     if (!user) {
-      const byEmail = await store.findUserByEmail(parsed.data.email);
+      const byEmail = await store.findUserByEmail(identity.email);
       if (byEmail) {
-        await store.linkGoogleSub(byEmail.id, parsed.data.googleSub);
-        await store.verifyEmail(byEmail.id);
-        user = (await store.findUserById(byEmail.id))!;
+        return res.code(409).send({ error: 'Sign in first to link this Google account' });
       } else {
         user = await store.createUser({
-          email: parsed.data.email,
-          googleSub: parsed.data.googleSub,
+          email: identity.email,
+          googleSub: identity.sub,
           emailVerifiedAt: new Date(),
         });
       }
     }
     const { rawToken } = await issueSession(user.id);
     return res.send({ user: sanitizeUser(user), sessionToken: rawToken });
+  });
+  app.post('/auth/google/link', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = googleSchema.safeParse(req.body);
+    if (!parsed.success) return res.code(400).send({ error: 'Invalid Google token' });
+    let identity: { email: string; sub: string };
+    try { identity = await verifyGoogle(parsed.data.idToken); }
+    catch { return res.code(401).send({ error: 'Invalid Google identity' }); }
+    if (identity.email.toLowerCase() !== req.auth!.user.email.toLowerCase()) return res.code(403).send({ error: 'Email mismatch' });
+    const existing = await store.findUserByGoogleSub(identity.sub);
+    if (existing && existing.id !== req.auth!.user.id) return res.code(409).send({ error: 'Google account already linked' });
+    await store.linkGoogleSub(req.auth!.user.id, identity.sub);
+    await store.verifyEmail(req.auth!.user.id);
+    return res.send({ ok: true });
   });
 
   app.post(
@@ -195,6 +240,20 @@ export function registerAuthRoutes(
     return res.send({ ok: true });
   });
 
+  app.post('/auth/resend-verification', async (req, res) => {
+    const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
+    if (!parsed.success) return res.code(400).send({ error: 'Invalid email' });
+    const user = await store.findUserByEmail(parsed.data.email);
+    if (user && !user.emailVerifiedAt) {
+      const token = randomToken(24);
+      await store.createAuthToken({ userId: user.id, kind: 'email_verify', tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
+      try { await sendEmail(user.email, 'Verify your Plexi email', `${process.env.WEB_URL ?? 'http://localhost:3000'}/onboarding?verify=${encodeURIComponent(token)}`); }
+      catch { /* Keep the response indistinguishable for unknown addresses. */ }
+    }
+    return res.send({ ok: true });
+  });
+
   app.post('/auth/forgot-password', async (req, res) => {
     const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
     if (!parsed.success) {
@@ -210,8 +269,11 @@ export function registerAuthRoutes(
         tokenHash: hashToken(resetToken),
         expiresAt: new Date(Date.now() + 60 * 60 * 1000),
       });
+      try {
+        await sendEmail(user.email, 'Reset your Plexi password', `${process.env.WEB_URL ?? 'http://localhost:3000'}/onboarding?reset=${encodeURIComponent(resetToken)}`);
+      } catch { /* Keep the response indistinguishable for unknown addresses. */ }
     }
-    return res.send({ ok: true, resetToken });
+    return res.send({ ok: true });
   });
 
   app.post('/auth/reset-password', async (req, res) => {

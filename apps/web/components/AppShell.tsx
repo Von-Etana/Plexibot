@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, getToken, setToken } from '../lib/api';
+import { useUiMode } from './ui/UiModeContext';
 import {
   AdminIcon,
   BookIcon,
@@ -21,44 +22,56 @@ import {
   WalletIcon,
 } from './ui/Icons';
 
-const PRIMARY_LINKS = [
-  { href: '/dashboard', label: 'Dashboard', shortLabel: 'Home', icon: HomeIcon },
-  { href: '/strategies', label: 'Strategies', shortLabel: 'Bots', icon: BotIcon },
-  { href: '/wallets', label: 'Wallets', shortLabel: 'Wallets', icon: WalletIcon },
-  { href: '/risk', label: 'Risk & Alerts', shortLabel: 'Risk', icon: ShieldIcon },
+const INVEST_LINKS = [
+  { href: '/dashboard', label: 'Home', proLabel: 'Dashboard', shortLabel: 'Home', icon: HomeIcon },
+  { href: '/strategies', label: 'Invest & Bots', proLabel: 'Strategies', shortLabel: 'Invest', icon: BotIcon },
+  { href: '/recommendations', label: 'Top Traders', proLabel: 'Top Traders', shortLabel: 'Traders', icon: SparkleIcon },
 ] as const;
 
-const SECONDARY_LINKS = [
-  { href: '/onboarding', label: 'Onboarding', icon: RocketIcon },
-  { href: '/setup', label: 'Setup Checklist', icon: SparkleIcon },
-  { href: '/exchanges', label: 'Exchanges', icon: ExchangeIcon },
-  { href: '/recommendations', label: 'Wallet Ideas', icon: SparkleIcon },
-  { href: '/journal', label: 'Trade Journal', icon: BookIcon },
-  { href: '/billing', label: 'Billing & Plans', icon: CardBillingIcon },
-  { href: '/legal', label: 'Legal & Privacy', icon: ShieldIcon },
+const CUSTODY_LINKS = [
+  { href: '/wallets', label: 'Wallets', proLabel: 'Wallets', shortLabel: 'Wallets', icon: WalletIcon },
+  { href: '/exchanges', label: 'Exchanges', proLabel: 'Exchanges', shortLabel: 'Exchanges', icon: ExchangeIcon },
+  { href: '/journal', label: 'Trade Notes', proLabel: 'Trade Journal', shortLabel: 'Journal', icon: BookIcon },
 ] as const;
 
-const ROUTE_TITLES: Record<string, string> = {
-  '/dashboard': 'Dashboard',
-  '/strategies': 'Strategies',
-  '/wallets': 'Wallets',
-  '/wallets/transactions': 'Activity',
-  '/risk': 'Risk Score',
-  '/onboarding': 'Onboarding',
-  '/setup': 'Get Started',
-  '/exchanges': 'Exchanges',
-  '/recommendations': 'Wallet Ideas',
-  '/journal': 'Journal',
-  '/billing': 'Billing',
-  '/legal': 'Legal',
-  '/admin': 'Admin Ops',
+const SAFETY_LINKS = [
+  { href: '/risk', label: 'Safety Limits', proLabel: 'Risk & Alerts', icon: ShieldIcon },
+  { href: '/setup', label: 'Setup Guide', proLabel: 'Setup Checklist', icon: SparkleIcon },
+  { href: '/onboarding', label: 'Guided Setup', proLabel: 'Onboarding', icon: RocketIcon },
+  { href: '/billing', label: 'Plan & Fees', proLabel: 'Billing & Plans', icon: CardBillingIcon },
+  { href: '/legal', label: 'Legal & Terms', proLabel: 'Legal & Privacy', icon: ShieldIcon },
+] as const;
+
+const MOBILE_DOCK_LINKS = [
+  { href: '/dashboard', shortLabel: 'Home', icon: HomeIcon },
+  { href: '/strategies', shortLabel: 'Invest', icon: BotIcon },
+  { href: '/recommendations', shortLabel: 'Traders', icon: SparkleIcon },
+  { href: '/wallets', shortLabel: 'Wallets', icon: WalletIcon },
+] as const;
+
+const ROUTE_TITLES: Record<string, { simple: string; pro: string }> = {
+  '/dashboard': { simple: 'Home', pro: 'Dashboard' },
+  '/strategies': { simple: 'Invest & Bots', pro: 'Strategies' },
+  '/recommendations': { simple: 'Top Traders', pro: 'Top 10 Traders' },
+  '/wallets': { simple: 'Wallets', pro: 'Wallets' },
+  '/wallets/transactions': { simple: 'Activity', pro: 'Transactions' },
+  '/risk': { simple: 'Safety Limits', pro: 'Risk Score' },
+  '/onboarding': { simple: 'Guided Setup', pro: 'Onboarding' },
+  '/setup': { simple: 'Setup Guide', pro: 'Get Started' },
+  '/exchanges': { simple: 'Exchanges', pro: 'Exchanges' },
+  '/journal': { simple: 'Trade Notes', pro: 'Journal' },
+  '/billing': { simple: 'Plan & Fees', pro: 'Billing' },
+  '/legal': { simple: 'Legal & Terms', pro: 'Legal' },
+  '/admin': { simple: 'Admin Ops', pro: 'Admin Ops' },
 };
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isMarketing = pathname === '/';
+  const { uiMode, setUiMode, isSimple } = useUiMode();
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [signedIn, setSignedIn] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
@@ -70,7 +83,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     const resolved = saved === 'light' || saved === 'dark' ? saved : 'dark';
     setTheme(resolved);
     document.documentElement.setAttribute('data-theme', resolved);
-    setSignedIn(Boolean(getToken()));
+    const hasToken = Boolean(getToken());
+    setSignedIn(hasToken);
+    if (hasToken) {
+      void apiFetch<{ user: { role?: string } }>('/auth/me')
+        .then((res) => setIsAdmin(res.user?.role === 'admin'))
+        .catch(() => setIsAdmin(false));
+    } else {
+      setIsAdmin(false);
+    }
   }, [isMarketing, pathname]);
 
   function toggleTheme() {
@@ -88,6 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
     setToken(null);
     setSignedIn(false);
+    setIsAdmin(false);
     window.location.href = '/dashboard';
   }
 
@@ -102,12 +124,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const pageTitle =
-    ROUTE_TITLES[pathname] ??
-    (pathname.startsWith('/wallets/') ? 'Wallet Detail' : 'Plexi Terminal');
+  const routeEntry = ROUTE_TITLES[pathname];
+  const pageTitle = routeEntry
+    ? isSimple
+      ? routeEntry.simple
+      : routeEntry.pro
+    : pathname.startsWith('/wallets/')
+      ? 'Wallet Detail'
+      : 'Plexi';
 
   const isMoreActive =
-    SECONDARY_LINKS.some((item) => pathname === item.href) || pathname === '/admin';
+    pathname === '/exchanges' ||
+    pathname === '/journal' ||
+    SAFETY_LINKS.some((item) => pathname === item.href) ||
+    pathname === '/admin';
 
   return (
     <>
@@ -116,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
 
       <div className="app-layout">
-        {/* Desktop Obsidian Left Sidebar (Image 2 Reference) */}
+        {/* Desktop Obsidian Left Sidebar */}
         <aside className="app-sidebar" aria-label="Workspace navigation">
           <div>
             <Link href="/" className="sidebar-brand">
@@ -124,9 +154,29 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span>Plexi Bot</span>
             </Link>
 
-            <div className="sidebar-section-label">Core Terminal</div>
+            <div className="sidebar-section-label">Invest</div>
             <nav className="sidebar-nav">
-              {PRIMARY_LINKS.map((item) => {
+              {INVEST_LINKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="sidebar-link"
+                    aria-current={pathname === item.href ? 'page' : undefined}
+                  >
+                    <span className="sidebar-link-inner">
+                      <Icon size={18} className="sidebar-icon" />
+                      <span>{isSimple ? item.label : item.proLabel}</span>
+                    </span>
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="sidebar-section-label">Money &amp; Custody</div>
+            <nav className="sidebar-nav">
+              {CUSTODY_LINKS.map((item) => {
                 const Icon = item.icon;
                 const active =
                   pathname === item.href ||
@@ -140,16 +190,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                   >
                     <span className="sidebar-link-inner">
                       <Icon size={18} className="sidebar-icon" />
-                      <span>{item.label}</span>
+                      <span>{isSimple ? item.label : item.proLabel}</span>
                     </span>
                   </Link>
                 );
               })}
             </nav>
 
-            <div className="sidebar-section-label">Workspace</div>
+            <div className="sidebar-section-label">Protection &amp; Plan</div>
             <nav className="sidebar-nav">
-              {SECONDARY_LINKS.map((item) => {
+              {SAFETY_LINKS.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link
@@ -160,35 +210,41 @@ export function AppShell({ children }: { children: ReactNode }) {
                   >
                     <span className="sidebar-link-inner">
                       <Icon size={18} className="sidebar-icon" />
-                      <span>{item.label}</span>
+                      <span>{isSimple ? item.label : item.proLabel}</span>
                     </span>
                   </Link>
                 );
               })}
             </nav>
 
-            <div className="sidebar-section-label">Operations</div>
-            <nav className="sidebar-nav">
-              <Link
-                href="/admin"
-                className="sidebar-link"
-                aria-current={pathname === '/admin' ? 'page' : undefined}
-              >
-                <span className="sidebar-link-inner">
-                  <AdminIcon size={18} className="sidebar-icon" />
-                  <span>Admin Console</span>
-                </span>
-                <span className="badge badge-warning">OPS</span>
-              </Link>
-            </nav>
+            {isAdmin && (
+              <>
+                <div className="sidebar-section-label">Operations</div>
+                <nav className="sidebar-nav">
+                  <Link
+                    href="/admin"
+                    className="sidebar-link"
+                    aria-current={pathname === '/admin' ? 'page' : undefined}
+                  >
+                    <span className="sidebar-link-inner">
+                      <AdminIcon size={18} className="sidebar-icon" />
+                      <span>Admin Console</span>
+                    </span>
+                    <span className="badge badge-warning">OPS</span>
+                  </Link>
+                </nav>
+              </>
+            )}
           </div>
 
           <div className="sidebar-footer-card">
             <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '0.2rem' }}>
-              Paper-First Guard Active
+              {isSimple ? 'Practice Mode Protection' : 'Paper-First Guard Active'}
             </div>
             <p className="muted" style={{ fontSize: '0.74rem' }}>
-              Hard risk gates enforce stop-loss &amp; daily loss limits on every strategy.
+              {isSimple
+                ? 'Start with simulated funds before connecting real capital.'
+                : 'Hard risk gates enforce stop-loss & daily loss limits on every strategy.'}
             </p>
             {signedIn && (
               <button
@@ -216,9 +272,29 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
 
               <div className="topbar-actions">
+                <div className="pill-tabs" role="group" aria-label="Experience level" style={{ padding: '0.18rem' }}>
+                  <button
+                    type="button"
+                    className={`pill-tab${uiMode === 'simple' ? ' active' : ''}`}
+                    style={{ padding: '0.32rem 0.7rem', fontSize: '0.74rem' }}
+                    onClick={() => setUiMode('simple')}
+                  >
+                    Simple
+                  </button>
+                  <button
+                    type="button"
+                    className={`pill-tab${uiMode === 'pro' ? ' active' : ''}`}
+                    style={{ padding: '0.32rem 0.7rem', fontSize: '0.74rem' }}
+                    onClick={() => setUiMode('pro')}
+                  >
+                    Pro
+                  </button>
+                </div>
+
                 <span className="badge badge-warning" aria-label="Execution mode">
-                  Paper default
+                  {isSimple ? 'Practice Mode' : 'Paper default'}
                 </span>
+
                 <button
                   type="button"
                   className="icon-pill-btn"
@@ -255,10 +331,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Floating Frosted-Glass Bottom Pill Dock (Image 1 Reference) */}
+      {/* Mobile Floating Frosted-Glass Bottom Pill Dock */}
       <div className="mobile-pill-dock-wrap">
         <nav className="mobile-pill-dock" aria-label="Mobile primary navigation">
-          {PRIMARY_LINKS.map((item) => {
+          {MOBILE_DOCK_LINKS.map((item) => {
             const Icon = item.icon;
             const active =
               pathname === item.href ||
@@ -302,7 +378,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="section-heading" style={{ marginBottom: '0.85rem' }}>
               <div>
                 <p className="eyebrow">Plexi Workspace</p>
-                <strong style={{ fontSize: '1.05rem' }}>All Modules</strong>
+                <strong style={{ fontSize: '1.05rem' }}>Safety &amp; Account</strong>
               </div>
               <button
                 type="button"
@@ -315,7 +391,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="mobile-sheet-grid">
-              {SECONDARY_LINKS.map((item) => {
+              {[...CUSTODY_LINKS.filter((c) => c.href !== '/wallets'), ...SAFETY_LINKS].map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link
@@ -326,26 +402,28 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={() => setSheetOpen(false)}
                   >
                     <Icon size={18} />
-                    <span>{item.label}</span>
+                    <span>{isSimple ? item.label : item.proLabel}</span>
                   </Link>
                 );
               })}
-              <Link
-                href="/admin"
-                className="mobile-sheet-item"
-                aria-current={pathname === '/admin' ? 'page' : undefined}
-                onClick={() => setSheetOpen(false)}
-              >
-                <AdminIcon size={18} />
-                <span>Admin Ops</span>
-              </Link>
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="mobile-sheet-item"
+                  aria-current={pathname === '/admin' ? 'page' : undefined}
+                  onClick={() => setSheetOpen(false)}
+                >
+                  <AdminIcon size={18} />
+                  <span>Admin Ops</span>
+                </Link>
+              )}
               <Link
                 href="/"
                 className="mobile-sheet-item"
                 onClick={() => setSheetOpen(false)}
               >
                 <RocketIcon size={18} />
-                <span>Marketing ↗</span>
+                <span>Home Site ↗</span>
               </Link>
             </div>
           </nav>

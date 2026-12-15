@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { createAuthGuards } from './auth-middleware.js';
 import { MemoryApiStore } from './memory-store.js';
-import { registerAuthRoutes } from './routes/auth.js';
+import { registerAuthRoutes, type AuthRouteOptions } from './routes/auth.js';
 import {
   registerBillingRoutes,
   type BillingRouteOptions,
@@ -17,6 +17,7 @@ export interface CreateApiOptions {
   store?: ApiStore;
   trading?: TradingRouteOptions;
   billing?: BillingRouteOptions;
+  auth?: AuthRouteOptions;
   corsOrigin?: string;
 }
 
@@ -28,6 +29,11 @@ export async function createApi(
   const app = Fastify({
     logger: { level, serializers: { req: (req) => ({ method: req.method }) } },
     requestIdHeader: false,
+  });
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => {
+    (req as typeof req & { rawJsonBody?: string }).rawJsonBody = body.toString('utf8');
+    try { done(null, JSON.parse(body.toString('utf8'))); }
+    catch (error) { done(error as Error, undefined); }
   });
   await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
   const corsOrigin =
@@ -59,7 +65,7 @@ export async function createApi(
 
   const store = options.store ?? new MemoryApiStore();
   const guards = createAuthGuards(store);
-  registerAuthRoutes(app, store, guards);
+  registerAuthRoutes(app, store, guards, options.auth);
   registerTradingRoutes(app, store, guards, options.trading);
   registerBillingRoutes(app, store, guards, options.billing);
 

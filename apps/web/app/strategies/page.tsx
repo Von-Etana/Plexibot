@@ -1,9 +1,13 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../lib/api';
 import { RiskArcGauge } from '../../components/ui/Charts';
-import { BotIcon, ChartIcon } from '../../components/ui/Icons';
+import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
+import { BotIcon, ChartIcon, WalletIcon } from '../../components/ui/Icons';
+import { useUiMode } from '../../components/ui/UiModeContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 
 interface StrategyInfo {
   id: string;
@@ -26,22 +30,37 @@ interface BacktestResult {
   sharpe: number;
 }
 
+interface CopyTradeBot {
+  id: string;
+  accountId: string;
+  followedWallet: string;
+  status: 'active' | 'paused';
+  sizingMode: 'fixed' | 'percentage';
+  sizingValue: number;
+  maxPerTrade: number;
+  maxDaily: number;
+  maxSlippageBps: number;
+  allowedMints: string[];
+  blockedMints: string[];
+  createdAt: string;
+}
+
 type Category = 'all' | 'crypto' | 'forex' | 'solana';
 
 const STRATEGY_META: Record<
   string,
-  { category: Exclude<Category, 'all'>; risk: 'Low' | 'Medium' | 'High'; badge?: string; desc: string }
+  { category: Exclude<Category, 'all'>; badge?: string; desc: string }
 > = {
-  donchian: { category: 'crypto', risk: 'Low', desc: 'Classic channel breakout with ATR stops' },
-  trend: { category: 'crypto', risk: 'Low', desc: 'Fast/slow EMA trend-following crossover' },
-  grid: { category: 'crypto', risk: 'High', desc: 'Capped DCA grid with hard exposure guard' },
-  mean_reversion: { category: 'crypto', risk: 'High', desc: 'Z-score mean reversion with ATR stops' },
-  cezlsma: { category: 'forex', risk: 'Medium', badge: 'Rank #1', desc: 'Chandelier Exit + Zero-Lag LSMA trend' },
-  lrcutb: { category: 'forex', risk: 'Medium', badge: 'Rank #2', desc: 'Linear Regression + UT Bot ATR trail' },
-  bbrsi: { category: 'forex', risk: 'High', badge: 'Rank #3', desc: 'Bollinger Band + RSI reversal filter' },
-  two_ma_aos: { category: 'forex', risk: 'Medium', badge: 'Rank #4', desc: 'Dual MA + Andean Oscillator momentum' },
-  meme_momentum: { category: 'solana', risk: 'High', badge: 'Jupiter', desc: 'Volume spike breakout with rug-check gate' },
-  meme_sniper_pullback: { category: 'solana', risk: 'High', badge: 'Jupiter', desc: 'Uptrend RSI dip recovery on Solana DEX' },
+  donchian: { category: 'crypto', badge: 'Crypto', desc: 'Classic channel breakout with ATR stops' },
+  trend: { category: 'crypto', badge: 'Crypto', desc: 'Fast/slow EMA trend-following crossover' },
+  grid: { category: 'crypto', badge: 'Crypto', desc: 'Capped DCA grid with hard exposure guard' },
+  mean_reversion: { category: 'crypto', badge: 'Crypto', desc: 'Z-score mean reversion with ATR stops' },
+  cezlsma: { category: 'forex', badge: 'Forex', desc: 'Chandelier Exit + Zero-Lag LSMA trend' },
+  lrcutb: { category: 'forex', badge: 'Forex', desc: 'Linear Regression + UT Bot ATR trail' },
+  bbrsi: { category: 'forex', badge: 'Forex', desc: 'Bollinger Band + RSI reversal filter' },
+  two_ma_aos: { category: 'forex', badge: 'Forex', desc: 'Dual MA + Andean Oscillator momentum' },
+  meme_momentum: { category: 'solana', badge: 'Jupiter', desc: 'Volume spike breakout with rug-check gate' },
+  meme_sniper_pullback: { category: 'solana', badge: 'Jupiter', desc: 'Uptrend RSI dip recovery on Solana DEX' },
 };
 
 const FALLBACK_STRATEGIES: StrategyInfo[] = [
@@ -74,11 +93,29 @@ function humanizeParam(key: string) {
   return key.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
 }
 
+function parseMintList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+}
+
 export default function StrategiesPage() {
+  const { isSimple } = useUiMode();
   const [copyWallet, setCopyWallet] = useState('');
+  const [copyAccountId, setCopyAccountId] = useState('');
+  const [sizingMode, setSizingMode] = useState<'fixed' | 'percentage'>('fixed');
+  const [sizingValue, setSizingValue] = useState('25');
   const [copyAmount, setCopyAmount] = useState('25');
   const [copyDaily, setCopyDaily] = useState('100');
+  const [slippageBps, setSlippageBps] = useState(150);
+  const [allowedMintsInput, setAllowedMintsInput] = useState('');
+  const [blockedMintsInput, setBlockedMintsInput] = useState('');
+  const [copyBots, setCopyBots] = useState<CopyTradeBot[]>([]);
   const [copyMessage, setCopyMessage] = useState('');
+  const [confirmResumeBot, setConfirmResumeBot] = useState<CopyTradeBot | null>(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+
   const [mode, setMode] = useState<'autopilot' | 'studio' | 'copy'>('autopilot');
   const [category, setCategory] = useState<Category>('all');
   const [strategies, setStrategies] = useState<StrategyInfo[]>([]);
@@ -93,11 +130,24 @@ export default function StrategiesPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadCopyBots = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ copyTrades: CopyTradeBot[] }>('/solana/copy-trades');
+      setCopyBots(res.copyTrades);
+    } catch {
+      // Unauthenticated or unavailable
+    }
+  }, []);
+
   useEffect(() => {
-    const incomingWallet = new URLSearchParams(window.location.search).get('copyWallet') ?? '';
+    const params = new URLSearchParams(window.location.search);
+    const incomingWallet = params.get('copyWallet') ?? '';
+    const requestedMode = params.get('mode');
     if (incomingWallet) {
       setCopyWallet(incomingWallet);
       setMode('copy');
+    } else if (requestedMode === 'copy' || requestedMode === 'studio' || requestedMode === 'autopilot') {
+      setMode(requestedMode);
     }
     void (async () => {
       try {
@@ -108,11 +158,14 @@ export default function StrategiesPage() {
         setStrategies(sRes.strategies);
         setAccounts(aRes.accounts);
         if (aRes.accounts[0]) setAccountId(aRes.accounts[0].id);
+        const firstSol = aRes.accounts.find((a) => a.venue === 'solana_jupiter');
+        if (firstSol) setCopyAccountId(firstSol.id);
+        await loadCopyBots();
       } catch {
         // Unauthenticated
       }
     })();
-  }, []);
+  }, [loadCopyBots]);
 
   function onStrategyChange(slug: string) {
     setSelectedSlug(slug);
@@ -169,45 +222,71 @@ export default function StrategiesPage() {
     e.preventDefault();
     setCopyMessage('');
     setError(null);
-    if (!copyWallet || !accountId) {
-      return setCopyMessage('Select a wallet account and enter a followed wallet.');
+    if (!copyWallet.trim() || !copyAccountId) {
+      return setCopyMessage('Select a managed Solana wallet and enter a followed wallet address.');
     }
+    setCopyBusy(true);
     try {
       await apiFetch('/solana/copy-trades', {
         method: 'POST',
         body: JSON.stringify({
-          accountId,
-          followedWallet: copyWallet,
+          accountId: copyAccountId,
+          followedWallet: copyWallet.trim(),
           status: 'paused',
-          sizingMode: 'fixed',
-          sizingValue: Number(copyAmount),
+          sizingMode,
+          sizingValue: Number(sizingValue),
           maxPerTrade: Number(copyAmount),
           maxDaily: Number(copyDaily),
-          maxSlippageBps: 150,
-          allowedMints: [],
-          blockedMints: [],
+          maxSlippageBps: slippageBps,
+          allowedMints: parseMintList(allowedMintsInput),
+          blockedMints: parseMintList(blockedMintsInput),
         }),
       });
-      setCopyMessage('Copy trade saved paused. Review it in your wallet before enabling.');
+      setCopyWallet('');
+      setAllowedMintsInput('');
+      setBlockedMintsInput('');
+      setCopyMessage('Copy trading bot saved in paused state. Resume it when ready.');
+      await loadCopyBots();
     } catch (err) {
-      setCopyMessage(err instanceof Error ? err.message : 'Unable to save copy trade');
+      setCopyMessage(err instanceof Error ? err.message : 'Unable to save copy trading bot');
+    } finally {
+      setCopyBusy(false);
     }
   }
 
+  async function toggleCopyBotStatus(bot: CopyTradeBot, nextStatus: 'active' | 'paused') {
+    setCopyBusy(true);
+    setCopyMessage('');
+    try {
+      await apiFetch(`/solana/copy-trades/${bot.id}/${nextStatus === 'active' ? 'resume' : 'pause'}`, {
+        method: 'POST',
+      });
+      setCopyMessage(
+        nextStatus === 'active'
+          ? `Copy bot for ${bot.followedWallet.slice(0, 6)}… is now active.`
+          : `Copy bot for ${bot.followedWallet.slice(0, 6)}… paused.`,
+      );
+      await loadCopyBots();
+    } catch (err) {
+      setCopyMessage(err instanceof Error ? err.message : 'Unable to update copy bot status');
+    } finally {
+      setCopyBusy(false);
+    }
+  }
+
+  const solanaAccounts = accounts.filter((a) => a.venue === 'solana_jupiter');
   const catalog = strategies.length ? strategies : FALLBACK_STRATEGIES;
   const visibleCatalog = catalog.filter(
     (s) => category === 'all' || (STRATEGY_META[s.slug]?.category ?? 'crypto') === category,
   );
-  const selectedMeta = STRATEGY_META[selectedSlug];
-  const isHighRisk = selectedMeta?.risk === 'High';
 
   return (
     <section className="page-shell" aria-labelledby="strat-heading">
       <div className="page-header">
         <div>
           <p className="eyebrow">Automation Studio</p>
-          <h1 id="strat-heading">Strategies &amp; Backtest Studio</h1>
-          <p className="muted">Pick a battle-tested strategy, tune parameters with visual controls, and validate before launch.</p>
+          <h1 id="strat-heading">Strategies &amp; Copy Trading</h1>
+          <p className="muted">Deploy rule-based bots, validate with backtests, or mirror Solana wallets with strict caps.</p>
         </div>
         <div className="pill-tabs" role="tablist" aria-label="Strategy workspace mode">
           <button type="button" role="tab" aria-selected={mode === 'autopilot'} className={`pill-tab${mode === 'autopilot' ? ' active' : ''}`} onClick={() => setMode('autopilot')}>
@@ -217,53 +296,251 @@ export default function StrategiesPage() {
             Studio &amp; Backtest
           </button>
           <button type="button" role="tab" aria-selected={mode === 'copy'} className={`pill-tab${mode === 'copy' ? ' active' : ''}`} onClick={() => setMode('copy')}>
-            Copy Wallet
+            Copy Trading Bot
           </button>
         </div>
       </div>
 
       {error && <div className="alert alert-danger" role="alert"><span>{error}</span></div>}
       {message && <div className="alert" role="status"><span>{message}</span></div>}
-      {isHighRisk && mode !== 'copy' && (
-        <div className="notice" role="note">
-          <span><strong>Elevated Volatility Notice:</strong> Strict stop-loss and daily loss gates are enforced automatically.</span>
-        </div>
-      )}
 
       {mode === 'copy' ? (
-        <div className="bento-card" style={{ maxWidth: 620 }}>
-          <h2 className="card-title" style={{ marginBottom: '0.35rem' }}>Copy a Solana Wallet Safely</h2>
-          <p className="muted" style={{ marginBottom: '1rem' }}>
-            Every copy-trade configuration starts paused until you explicitly resume it.
-          </p>
-          {copyMessage && <div className="alert" role="status"><span>{copyMessage}</span></div>}
-          <form onSubmit={createCopyTrade}>
-            <div className="field">
-              <label htmlFor="copy-account">Execution Account</label>
-              <select id="copy-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {accounts.length === 0 ? <option value="">Sign in to load accounts</option> : accounts.map((a) => (
-                  <option key={a.id} value={a.id}>{a.label} ({a.mode})</option>
-                ))}
-              </select>
+        <div className="grid">
+          {/* Left: Create Copy Trading Bot */}
+          <form onSubmit={createCopyTrade} className="bento-card">
+            <div className="card-header">
+              <div>
+                <p className="eyebrow">Solana Mirror Execution</p>
+                <h2 className="card-title">Configure Copy Trading Bot</h2>
+              </div>
+              <WalletIcon size={20} style={{ color: 'var(--accent)' }} />
             </div>
+            <p className="muted" style={{ marginBottom: '0.9rem' }}>
+              New copy bots start paused by default. Per-trade, daily, and slippage caps are saved and enforced; live mirror execution requires the Solana wallet-watcher worker.
+            </p>
+
+            {copyMessage && <div className="alert" role="status"><span>{copyMessage}</span></div>}
+
+            {solanaAccounts.length === 0 ? (
+              <div className="notice" style={{ marginBottom: '1rem' }}>
+                <span>You need a managed Solana wallet to run a copy trading bot.</span>
+                <Link href="/wallets" className="btn btn-primary" style={{ minHeight: '2.1rem' }}>
+                  Create Wallet →
+                </Link>
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="copy-account">Managed Solana Wallet</label>
+                <select id="copy-account" value={copyAccountId} onChange={(e) => setCopyAccountId(e.target.value)}>
+                  {solanaAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label} ({a.mode})</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="field">
-              <label htmlFor="copy-wallet">Followed Wallet Address</label>
-              <input id="copy-wallet" value={copyWallet} placeholder="Solana Base58 address" onChange={(e) => setCopyWallet(e.target.value)} />
+              <label htmlFor="copy-wallet">Followed Wallet Address (Base58)</label>
+              <input
+                id="copy-wallet"
+                required
+                value={copyWallet}
+                placeholder="Solana wallet public key"
+                onChange={(e) => setCopyWallet(e.target.value)}
+              />
             </div>
+
+            <div className="field">
+              <label>Position Sizing Mode</label>
+              <div className="pill-tabs" style={{ width: '100%' }}>
+                <button
+                  type="button"
+                  className={`pill-tab${sizingMode === 'fixed' ? ' active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setSizingMode('fixed')}
+                >
+                  Fixed USD
+                </button>
+                <button
+                  type="button"
+                  className={`pill-tab${sizingMode === 'percentage' ? ' active' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setSizingMode('percentage')}
+                >
+                  % of Wallet
+                </button>
+              </div>
+            </div>
+
             <div className="grid">
               <div className="field">
-                <label htmlFor="copy-amount">Max Per Trade (USD)</label>
-                <input id="copy-amount" type="number" min="1" value={copyAmount} onChange={(e) => setCopyAmount(e.target.value)} />
+                <label htmlFor="copy-sizing-val">
+                  {sizingMode === 'fixed' ? 'Order Size (USD)' : 'Wallet Share (%)'}
+                </label>
+                <input
+                  id="copy-sizing-val"
+                  type="number"
+                  min="1"
+                  max={sizingMode === 'percentage' ? '100' : undefined}
+                  step="any"
+                  required
+                  value={sizingValue}
+                  onChange={(e) => setSizingValue(e.target.value)}
+                />
               </div>
               <div className="field">
-                <label htmlFor="copy-daily">Max Daily Cap (USD)</label>
-                <input id="copy-daily" type="number" min="1" value={copyDaily} onChange={(e) => setCopyDaily(e.target.value)} />
+                <label htmlFor="copy-amount">
+                  Max Per Trade (USD)
+                  <InfoTip label="Max Per Trade" text="The largest amount this bot can spend on any single copied trade." />
+                </label>
+                <input
+                  id="copy-amount"
+                  type="number"
+                  min="1"
+                  required
+                  value={copyAmount}
+                  onChange={(e) => setCopyAmount(e.target.value)}
+                />
               </div>
             </div>
-            <button className="btn btn-primary" type="submit" style={{ width: '100%' }}>
-              Save Paused Copy Setup
+
+            <div className="grid">
+              <div className="field">
+                <label htmlFor="copy-daily">
+                  Max Daily Cap (USD)
+                  <InfoTip label="Daily Cap" text="Total daily spending limit across all copied trades." />
+                </label>
+                <input
+                  id="copy-daily"
+                  type="number"
+                  min="1"
+                  required
+                  value={copyDaily}
+                  onChange={(e) => setCopyDaily(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>
+                  {isSimple ? 'Max Price Shift' : 'Max Slippage'}
+                  <InfoTip label="Price Shift" text="Cancels a swap if the token price moves more than this % during execution." />
+                </label>
+                <div className="chip-row" style={{ marginTop: '0.2rem' }}>
+                  {[50, 100, 150, 300].map((bps) => (
+                    <button
+                      key={bps}
+                      type="button"
+                      className={`chip${slippageBps === bps ? ' active' : ''}`}
+                      onClick={() => setSlippageBps(bps)}
+                    >
+                      {(bps / 100).toFixed(1)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <details style={{ marginBottom: '1rem', fontSize: '0.84rem' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--text-muted)' }}>
+                Token Mint Filters (Optional)
+              </summary>
+              <div style={{ marginTop: '0.75rem' }}>
+                <div className="field">
+                  <label htmlFor="copy-allowed">Allowed Mints (comma-separated)</label>
+                  <input
+                    id="copy-allowed"
+                    placeholder="Optional whitelist of mint addresses"
+                    value={allowedMintsInput}
+                    onChange={(e) => setAllowedMintsInput(e.target.value)}
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="copy-blocked">Blocked Mints (comma-separated)</label>
+                  <input
+                    id="copy-blocked"
+                    placeholder="Optional blacklist of mint addresses"
+                    value={blockedMintsInput}
+                    onChange={(e) => setBlockedMintsInput(e.target.value)}
+                  />
+                </div>
+              </div>
+            </details>
+
+            <button className="btn btn-primary" type="submit" disabled={copyBusy || solanaAccounts.length === 0} style={{ width: '100%' }}>
+              {copyBusy ? 'Saving…' : 'Save Paused Copy Bot'}
             </button>
           </form>
+
+          {/* Right: Active & Paused Copy Trading Bots */}
+          <div className="bento-card">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">Mirror Roster</p>
+                <h2 className="card-title">Your Copy Trading Bots ({copyBots.length})</h2>
+              </div>
+              <Link href="/recommendations" className="btn btn-secondary" style={{ minHeight: '2.1rem' }}>
+                Browse Ideas →
+              </Link>
+            </div>
+
+            {copyBots.length === 0 ? (
+              <div className="empty-chart">
+                <p className="muted" style={{ margin: 0 }}>
+                  No copy trading bots configured yet. Add a wallet on the left or pick a trader from Wallet Ideas.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: '0.8rem' }}>
+                {copyBots.map((bot) => (
+                  <article key={bot.id} className="tx-bento-tile">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                      <strong className="tabular" style={{ fontSize: '0.92rem' }}>
+                        {bot.followedWallet.slice(0, 6)}…{bot.followedWallet.slice(-6)}
+                      </strong>
+                      <span className={`badge ${bot.status === 'active' ? 'badge-success' : 'badge-warning'}`}>
+                        {bot.status === 'active' ? 'Active' : 'Paused'}
+                      </span>
+                    </div>
+
+                    <div className="chip-row">
+                      <span className="badge">
+                        {bot.sizingMode === 'fixed' ? `$${bot.sizingValue} fixed` : `${bot.sizingValue}% wallet`}
+                      </span>
+                      <span className="badge">Max ${bot.maxPerTrade}/trade</span>
+                      <span className="badge">Cap ${bot.maxDaily}/day</span>
+                      <span className="badge">{(bot.maxSlippageBps / 100).toFixed(1)}% slip</span>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem' }}>
+                      <small className="muted" style={{ fontSize: '0.72rem' }}>
+                        Created {new Date(bot.createdAt).toLocaleDateString()}
+                      </small>
+                      {bot.status === 'active' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ minHeight: '2.1rem', padding: '0.3rem 0.9rem' }}
+                          disabled={copyBusy}
+                          onClick={() => void toggleCopyBotStatus(bot, 'paused')}
+                        >
+                          Pause
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ minHeight: '2.1rem', padding: '0.3rem 0.9rem' }}
+                          disabled={copyBusy}
+                          onClick={() => setConfirmResumeBot(bot)}
+                        >
+                          Resume
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -278,7 +555,7 @@ export default function StrategiesPage() {
                 {([
                   ['all', 'All'],
                   ['crypto', 'Crypto'],
-                  ['forex', 'Forex Top 4'],
+                  ['forex', 'Forex'],
                   ['solana', 'Solana Meme'],
                 ] as const).map(([val, label]) => (
                   <button
@@ -306,15 +583,14 @@ export default function StrategiesPage() {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
                       <strong style={{ fontSize: '0.88rem' }}>{s.name}</strong>
-                      {meta?.badge && <span className="badge badge-warning">{meta.badge}</span>}
+                      {meta?.badge && <span className="badge">{meta.badge}</span>}
                     </div>
-                    <span className="muted" style={{ fontSize: '0.76rem' }}>{meta?.desc ?? 'Automated risk-gated strategy'}</span>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem' }}>
-                      <span className={`badge ${meta?.risk === 'Low' ? 'badge-success' : meta?.risk === 'High' ? 'badge-danger' : ''}`}>
-                        {meta?.risk ?? 'Medium'} Risk
-                      </span>
-                      {selected && <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--accent)' }}>Selected ✓</span>}
-                    </div>
+                    <span className="muted" style={{ fontSize: '0.76rem' }}>{meta?.desc ?? 'Automated strategy'}</span>
+                    {selected && (
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--accent)', marginTop: '0.2rem' }}>
+                        Selected ✓
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -365,11 +641,13 @@ export default function StrategiesPage() {
                 <div style={{ marginTop: '0.85rem' }}>
                   <div className="section-heading" style={{ marginBottom: '0.5rem' }}>
                     <span className="eyebrow">Parameters</span>
-                    <button type="button" className="chip" onClick={() => setShowRawJson((v) => !v)}>
-                      {showRawJson ? 'Use Visual Inputs' : 'Advanced JSON'}
-                    </button>
+                    {!isSimple && (
+                      <button type="button" className="chip" onClick={() => setShowRawJson((v) => !v)}>
+                        {showRawJson ? 'Use Visual Inputs' : 'Advanced JSON'}
+                      </button>
+                    )}
                   </div>
-                  {showRawJson ? (
+                  {!isSimple && showRawJson ? (
                     <div className="field">
                       <label htmlFor="params-json">Raw JSON</label>
                       <textarea id="params-json" rows={5} value={paramsJson} onChange={(e) => setParamsJson(e.target.value)} />
@@ -460,6 +738,24 @@ export default function StrategiesPage() {
           </div>
         </>
       )}
+
+      <ConfirmSheet
+        open={Boolean(confirmResumeBot)}
+        title="Activate Copy Trading Bot?"
+        description={
+          confirmResumeBot
+            ? `This will mirror trades from ${confirmResumeBot.followedWallet.slice(0, 6)}…${confirmResumeBot.followedWallet.slice(-4)} up to $${confirmResumeBot.maxPerTrade}/trade and $${confirmResumeBot.maxDaily}/day.`
+            : ''
+        }
+        confirmLabel="Activate Copy Bot"
+        tone="primary"
+        busy={copyBusy}
+        onCancel={() => setConfirmResumeBot(null)}
+        onConfirm={async () => {
+          if (confirmResumeBot) await toggleCopyBotStatus(confirmResumeBot, 'active');
+          setConfirmResumeBot(null);
+        }}
+      />
     </section>
   );
 }

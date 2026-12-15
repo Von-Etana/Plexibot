@@ -88,11 +88,25 @@ export class HermesAgent {
     const ns = this.params.redisNamespace;
     const hash = createHash('sha256').update(rawMessage.trim()).digest('hex');
     const dedupKey = redisKey(ns, 'dedup', hash);
+    if (await this.params.redis.get(redisKey(ns, 'reconcile_required'))) {
+      this.logger.warn('AGENT', 'Trade reconciliation required before another buy');
+      return;
+    }
 
     if (await this.params.redis.get(dedupKey)) {
       this.logger.info('AGENT', `Duplicate signal skipped (${hash.slice(0, 8)})`);
       return;
     }
+    const lockKey = redisKey(ns, 'trade_reservation');
+    const lockOwner = randomUUID();
+    if (await this.params.redis.set(lockKey, lockOwner, 'EX', 120, 'NX') !== 'OK') {
+      this.logger.info('AGENT', 'Another signal is being processed');
+      return;
+    }
+    let uncertainTrade = false;
+    let tradePersisted = false;
+    let executedBuy: { swap: SwapOutput; outputMint: string; amountUsd: number } | null = null;
+    try {
 
     const openSetKey = redisKey(ns, 'open_positions');
     if ((await this.params.redis.scard(openSetKey)) > 0) {
@@ -123,11 +137,6 @@ export class HermesAgent {
       { role: 'user', content: `Channel: ${sourceChannel}\nSignal: ${rawMessage}` },
     ];
 
-    let executedBuy: {
-      swap: SwapOutput;
-      outputMint: string;
-      amountUsd: number;
-    } | null = null;
     let lastStake: StakeResult | null = null;
 
     const deadline = Date.now() + 90_000;
@@ -154,6 +163,7 @@ export class HermesAgent {
 
       for (const toolCall of toolCalls) {
         const result = await this.dispatchTool(toolCall.name, toolCall.arguments, ctx);
+        if (toolCall.name === 'gmgn_execute_swap' && !result.success) uncertainTrade = true;
         messages.push({
           role: 'user',
           content: buildToolResponseMessage(toolCall.name, result),
@@ -211,6 +221,7 @@ export class HermesAgent {
       await this.params.redis.set(redisKey(ns, 'position', pos.id), JSON.stringify(pos));
       await this.params.redis.set(redisKey(ns, 'position_by_mint', pos.tokenMint), pos.id);
       await this.params.redis.sadd(openSetKey, pos.tokenMint);
+      tradePersisted = true;
       await this.params.redis.set(
         dedupKey,
         '1',
@@ -230,6 +241,15 @@ export class HermesAgent {
           ),
         );
       }
+    }
+    } finally {
+      if (uncertainTrade || (executedBuy && !tradePersisted)) {
+        await this.params.redis.set(redisKey(ns, 'reconcile_required'), '1');
+      }
+      await this.params.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1, lockKey, lockOwner,
+      );
     }
   }
 

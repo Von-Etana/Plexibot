@@ -16,7 +16,10 @@ export class EntitlementService {
   async getEffectivePlan(userId: string): Promise<PlanId> {
     const sub = await this.store.getActiveSubscription(userId);
     if (!sub) return 'free';
-    if (sub.status === 'active' || sub.status === 'trialing') {
+    if ((sub.status === 'active' || sub.status === 'trialing') && sub.currentPeriodEnd > new Date()) {
+      return getPlan(sub.plan).id;
+    }
+    if (sub.status === 'canceled' && sub.cancelAtPeriodEnd && sub.currentPeriodEnd > new Date()) {
       return getPlan(sub.plan).id;
     }
     if (sub.status === 'past_due' && sub.graceUntil && sub.graceUntil > new Date()) {

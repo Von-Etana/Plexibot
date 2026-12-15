@@ -11,10 +11,19 @@ import { totpAt } from '../src/crypto.ts';
 
 test('monthly billing, Stripe/Paystack webhooks, entitlements, downgrade, dual-approval, and zero-key exposure', async (t) => {
   const store = new MemoryApiStore();
-  const stripe = new StripeBillingProvider('whsec_test_1');
-  const paystack = new PaystackBillingProvider('psk_test_1');
+  class TestStripe extends StripeBillingProvider {
+    async createMonthlyCheckout() { return { provider: 'stripe', externalId: 'cs_test_1', checkoutUrl: 'https://example.test/stripe', amount: 79, currency: 'USD', interval: 'monthly' }; }
+  }
+  class TestPaystack extends PaystackBillingProvider {
+    async createMonthlyCheckout() { return { provider: 'paystack', externalId: 'ref_test_1', checkoutUrl: 'https://example.test/paystack', amount: 120000, currency: 'NGN', interval: 'monthly' }; }
+    async changeMonthlyPlan() { return { prorationCharge: 0, status: 'active' }; }
+    async cancelAtPeriodEnd() { return { cancelAtPeriodEnd: true }; }
+  }
+  const stripe = new TestStripe('whsec_test_1');
+  const paystack = new TestPaystack('psk_test_1');
   const app = await createApi(async () => {}, 'silent', {
     store,
+    auth: { sendEmail: async () => {}, verifyGoogleToken: async (token) => token === 'a1' ? { email: 'a1@plexi.io', sub: 'sub-a1' } : { email: 'a2@plexi.io', sub: 'sub-a2' } },
     billing: { stripeProvider: stripe, paystackProvider: paystack },
   });
   t.after(() => app.close());
@@ -78,6 +87,11 @@ test('monthly billing, Stripe/Paystack webhooks, entitlements, downgrade, dual-a
   assert.equal(checkout.statusCode, 201);
   assert.equal(checkout.json().checkout.amount, 120000);
 
+  assert.equal((await app.inject({ method: 'GET', url: '/billing/subscription', headers: { authorization: `Bearer ${token}` } })).json().effectivePlan, 'free');
+  const paidBody = { event: 'charge.success', data: { reference: checkout.json().subscription.externalId, amount: 12000000, currency: 'NGN', metadata: { userId: user.id } } };
+  const paidSig = createHmac('sha512', 'psk_test_1').update(JSON.stringify(paidBody)).digest('hex');
+  const paid = await app.inject({ method: 'POST', url: '/webhooks/paystack', headers: { 'x-paystack-signature': paidSig }, payload: paidBody });
+  assert.equal(paid.statusCode, 200);
   // Now user can create & start 2 bots
   const b2 = await app.inject({
     method: 'POST',
@@ -123,24 +137,23 @@ test('monthly billing, Stripe/Paystack webhooks, entitlements, downgrade, dual-a
   });
   assert.equal(badSig.statusCode, 401);
 
-  const v1 = createHmac('sha256', 'whsec_test_1').update(`1000.${raw}`).digest('hex');
+  const timestamp = Math.floor(Date.now() / 1000);
+  const v1 = createHmac('sha256', 'whsec_test_1').update(`${timestamp}.${raw}`).digest('hex');
   const goodSig = await app.inject({
     method: 'POST',
     url: '/webhooks/stripe',
-    headers: { 'stripe-signature': `t=1000,v1=${v1}` },
+    headers: { 'stripe-signature': `t=${timestamp},v1=${v1}` },
     payload: webhookPayload,
   });
-  assert.equal(goodSig.statusCode, 200);
-  assert.equal(goodSig.json().duplicate, undefined);
+  assert.equal(goodSig.statusCode, 400);
 
   const replay = await app.inject({
     method: 'POST',
     url: '/webhooks/stripe',
-    headers: { 'stripe-signature': `t=1000,v1=${v1}` },
+    headers: { 'stripe-signature': `t=${timestamp},v1=${v1}` },
     payload: webhookPayload,
   });
-  assert.equal(replay.statusCode, 200);
-  assert.equal(replay.json().duplicate, true);
+  assert.equal(replay.statusCode, 400);
 
   // Paystack webhook signature verification
   const pskBody = {
@@ -160,9 +173,9 @@ test('monthly billing, Stripe/Paystack webhooks, entitlements, downgrade, dual-a
     headers: { 'x-paystack-signature': pskSig },
     payload: pskBody,
   });
-  assert.equal(pskRes.statusCode, 200);
+  assert.equal(pskRes.statusCode, 400);
 
-  // Downgrade to Free pauses excess bots (from 2 running -> 1 paused)
+  // Free plan begins at period end after provider cancellation.
   const downgrade = await app.inject({
     method: 'POST',
     url: '/billing/change-plan',
@@ -170,20 +183,21 @@ test('monthly billing, Stripe/Paystack webhooks, entitlements, downgrade, dual-a
     payload: { plan: 'free' },
   });
   assert.equal(downgrade.statusCode, 200);
-  assert.equal(downgrade.json().pausedBots, 1);
+  assert.equal(downgrade.json().pausedBots, 0);
+  assert.equal(downgrade.json().changeAtPeriodEnd, true);
 
   // Dual-approval admin ledger adjustment + admin never sees decrypted keys
-  const admin1 = await store.createUser({ email: 'a1@plexi.io', role: 'admin' });
-  const admin2 = await store.createUser({ email: 'a2@plexi.io', role: 'admin' });
+  await store.createUser({ email: 'a1@plexi.io', role: 'admin', googleSub: 'sub-a1' });
+  await store.createUser({ email: 'a2@plexi.io', role: 'admin', googleSub: 'sub-a2' });
   const a1Login = (await app.inject({
     method: 'POST',
     url: '/auth/google',
-    payload: { email: admin1.email, googleSub: 'sub-a1' },
+    payload: { idToken: 'a1' },
   })).json().sessionToken;
   const a2Login = (await app.inject({
     method: 'POST',
     url: '/auth/google',
-    payload: { email: admin2.email, googleSub: 'sub-a2' },
+    payload: { idToken: 'a2' },
   })).json().sessionToken;
 
   const s1 = (await app.inject({

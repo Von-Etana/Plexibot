@@ -6,6 +6,12 @@ import { loadConfig } from '@plexi/config';
 import { createApi } from './index.js';
 import { PostgresApiStore } from './postgres-store.js';
 const env = loadConfig(process.env);
+process.env.EXECUTION_ENV = env.EXECUTION_ENV;
+process.env.LIVE_TRADING_ENABLED = String(env.LIVE_TRADING_ENABLED);
+process.env.SOLANA_NETWORK = env.SOLANA_NETWORK;
+process.env.SOLANA_RPC_URL = env.SOLANA_RPC_URL;
+process.env.PLEXI_TREASURY_SOLANA_ADDRESS = env.PLEXI_TREASURY_SOLANA_ADDRESS;
+process.env.PLEXI_TREASURY_SOLANA_MINT = env.PLEXI_TREASURY_SOLANA_MINT;
 const client = postgres(env.DATABASE_URL, {
   connect_timeout: 2,
   connection: { statement_timeout: 2000 },

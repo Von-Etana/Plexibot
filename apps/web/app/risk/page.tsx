@@ -5,6 +5,8 @@ import { apiFetch } from '../../lib/api';
 import { RiskArcGauge } from '../../components/ui/Charts';
 import { BellIcon, ShieldIcon } from '../../components/ui/Icons';
 import { CopyButton } from '../../components/ui/CopyButton';
+import { useUiMode } from '../../components/ui/UiModeContext';
+import { InfoTip } from '../../components/ui/InfoTip';
 
 interface TelegramSettings {
   tradeOpened: boolean;
@@ -27,6 +29,7 @@ const ALERT_LABELS: Array<{ key: keyof TelegramSettings; title: string; desc: st
 ];
 
 export default function RiskPage() {
+  const { isSimple } = useUiMode();
   const [dailyLossPercent, setDailyLossPercent] = useState(3);
   const [riskPercent, setRiskPercent] = useState(1);
   const [maxOpenTrades, setMaxOpenTrades] = useState(3);
@@ -181,7 +184,10 @@ export default function RiskPage() {
         <div className="grid">
           <div className="risk-gauge-card">
             <div style={{ flex: 1, minWidth: 0 }}>
-              <p className="eyebrow">Daily Loss Cap</p>
+              <p className="eyebrow">
+                {isSimple ? 'Daily Safety Limit' : 'Daily Loss Cap'}
+                <InfoTip label="Daily Safety Limit" text="Automatically pauses trading for the day if losses reach this %." />
+              </p>
               <div className="tabular" style={{ fontSize: '2rem', fontWeight: 700, margin: '0.2rem 0' }}>
                 {dailyLossPercent}%
               </div>
@@ -202,7 +208,10 @@ export default function RiskPage() {
 
           <div className="risk-gauge-card">
             <div style={{ flex: 1, minWidth: 0 }}>
-              <p className="eyebrow">Risk Per Trade</p>
+              <p className="eyebrow">
+                {isSimple ? 'Size Per Trade' : 'Risk Per Trade'}
+                <InfoTip label="Size Per Trade" text="Maximum % of your portfolio risked on any single trade." />
+              </p>
               <div className="tabular" style={{ fontSize: '2rem', fontWeight: 700, margin: '0.2rem 0' }}>
                 {riskPercent}%
               </div>

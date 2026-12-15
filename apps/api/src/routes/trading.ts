@@ -11,6 +11,10 @@ import { hashToken, randomToken, verifyTotp } from '../crypto.js';
 import type { ApiStore, RiskProfile } from '../store.js';
 import type { createAuthGuards } from '../auth-middleware.js';
 import { EntitlementService } from '../billing/entitlements.js';
+import { runGmgnHermesTraderResearch } from '../solana/gmgn-hermes-research.js';
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, VersionedTransaction } from '@solana/web3.js';
+import { calculatePlexiFee, PLEXI_FEE_BPS, JupiterSwapClient } from '@plexi/exchange';
+import { decrypt } from '@plexi/core';
 
 const quizSchema = z.object({
   answers: z.array(z.number().int().min(1).max(3)).length(5),
@@ -45,6 +49,7 @@ const createBotSchema = z.object({
     'two_ma_aos',
     'meme_momentum',
     'meme_sniper_pullback',
+    'copy_trade',
   ]),
   timeframe: z.enum(['1m', '5m', '15m', '1h', '4h', '1d']),
   params: z.record(z.string(), z.unknown()),
@@ -81,6 +86,15 @@ const telegramSettingsSchema = z.object({
   drawdownWarning: z.boolean(),
   killSwitch: z.boolean(),
 });
+const copyTradeSchema = z.object({
+  accountId: z.string().uuid(), followedWallet: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/),
+  status: z.enum(['active', 'paused']).default('paused'), sizingMode: z.enum(['fixed', 'percentage']).default('percentage'),
+  sizingValue: z.number().positive(), maxPerTrade: z.number().positive(), maxDaily: z.number().positive(),
+  maxSlippageBps: z.number().int().min(10).max(2000).default(150), allowedMints: z.array(z.string()).default([]), blockedMints: z.array(z.string()).default([]),
+});
+const feePreviewSchema = z.object({ amountAtomic: z.string().regex(/^\d+$/), inputMint: z.string().min(32), treasuryMint: z.string().min(32) });
+const solanaSwapSchema = z.object({ accountId: z.string().uuid(), inputMint: z.string().min(32), outputMint: z.string().min(32), amountAtomic: z.string().regex(/^\d+$/), slippageBps: z.number().int().min(10).max(2000).default(150), idempotencyKey: z.string().min(8).max(128) });
+const withdrawalSchema = z.object({ accountId: z.string().uuid(), destination: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/), amountLamports: z.string().regex(/^\d+$/), destinationConfirmation: z.string(), totpCode: z.string().length(6), idempotencyKey: z.string().min(8).max(128) });
 
 export interface TradingRouteOptions {
   keyProvider?: KeyProvider;
@@ -119,6 +133,131 @@ export function registerTradingRoutes(
     return credentialKeyProvider(process.env);
   };
   const entitlements = new EntitlementService(store);
+
+  app.post('/solana/wallets', { preHandler: guards.requireAuth }, async (req, res) => {
+    const existing = (await store.listExchangeAccounts(req.auth!.user.id)).find((a) => a.venue === 'solana_jupiter');
+    if (existing) return res.send({ wallet: existing, reused: true });
+    const kp = Keypair.generate();
+    const publicKey = kp.publicKey.toBase58();
+    const accountId = randomUUID();
+    const provider = getKeyProvider();
+    const secret = Buffer.from(JSON.stringify({ venue: 'solana_jupiter', secretKey: Array.from(kp.secretKey) }), 'utf8');
+    let envelope;
+    try { envelope = encrypt(secret, accountId, provider); } finally { secret.fill(0); kp.secretKey.fill(0); }
+    const wallet = await store.createExchangeAccount({ id: accountId, userId: req.auth!.user.id, venue: 'solana_jupiter', mode: 'sandbox', label: 'Managed Solana Wallet', envelope });
+    return res.code(201).send({ wallet: { ...wallet, publicKey, network: process.env.SOLANA_NETWORK ?? 'devnet' } });
+  });
+  app.get('/solana/transactions', { preHandler: guards.requireAuth }, async (req) => ({ transactions: await store.listSolanaTransactions(req.auth!.user.id) }));
+  app.get('/solana/recommendations', { preHandler: guards.requireAuth }, async (_req, res) => {
+    const snapshot = await store.getLatestWalletRecommendations('solana');
+    if (!snapshot) return res.code(404).send({ error: 'No live GMGN trader snapshot available yet.' });
+    const meta = (snapshot.rawResponse ?? {}) as { source?: string; timeframe?: string };
+    return {
+      network: snapshot.network,
+      recommendations: snapshot.recommendations,
+      observedAt: snapshot.observedAt,
+      source: meta.source ?? 'gmgn_mcp',
+      timeframe: meta.timeframe ?? '7d',
+    };
+  });
+  app.post('/solana/recommendations/refresh', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = z.object({ timeframe: z.enum(['1d', '7d', '30d']).default('7d') }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.code(400).send({ error: 'Invalid research timeframe' });
+    const research = await runGmgnHermesTraderResearch({ timeframe: parsed.data.timeframe });
+    if (!research.available) {
+      return res.code(503).send({
+        error: research.reason ?? 'Live GMGN research is unavailable.',
+        available: false,
+        recommendations: [],
+      });
+    }
+    const saved = await store.saveWalletRecommendations({
+      network: 'solana',
+      recommendations: research.recommendations,
+      rawResponse: { source: research.source, timeframe: research.timeframe },
+      observedAt: new Date(research.observedAt),
+    });
+    return res.code(201).send({
+      available: true,
+      network: saved.network,
+      recommendations: saved.recommendations,
+      observedAt: saved.observedAt,
+      source: research.source,
+      timeframe: research.timeframe,
+    });
+  });
+  app.post('/solana/fee-preview', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = feePreviewSchema.safeParse(req.body); if (!parsed.success) return res.code(400).send({ error: 'Invalid fee preview' });
+    if (parsed.data.inputMint !== parsed.data.treasuryMint) return res.code(400).send({ error: 'Treasury must receive the input token directly' });
+    const fee = calculatePlexiFee(BigInt(parsed.data.amountAtomic), PLEXI_FEE_BPS);
+    return { requestedInputAtomic: fee.requestedInputAtomic.toString(), swapInputAtomic: fee.swapInputAtomic.toString(), plexiFeeAtomic: fee.plexiFeeAtomic.toString(), feeBps: fee.feeBps };
+  });
+  app.get('/solana/wallets/:id/balance', { preHandler: guards.requireAuth }, async (req, res) => {
+    const id = String((req.params as { id: string }).id);
+    const account = (await store.listExchangeAccounts(req.auth!.user.id)).find((a) => a.id === id && a.venue === 'solana_jupiter');
+    if (!account) return res.code(404).send({ error: 'Managed Solana wallet not found' });
+    const rpc = process.env.SOLANA_RPC_URL ?? 'https://api.devnet.solana.com';
+    const connection = new Connection(rpc, 'confirmed');
+    const envelope = await store.getExchangeCredentialEnvelope(req.auth!.user.id, id);
+    if (!envelope) return res.code(500).send({ error: 'Wallet credentials unavailable' });
+    const provider = getKeyProvider();
+    const raw = decrypt(envelope, id, provider);
+    try { const secret = Uint8Array.from((JSON.parse(raw.toString('utf8')) as { secretKey: number[] }).secretKey); const publicKey = Keypair.fromSecretKey(secret).publicKey; return { walletId: id, publicKey: publicKey.toBase58(), network: process.env.SOLANA_NETWORK ?? 'devnet', solLamports: String(await connection.getBalance(publicKey)) }; } finally { raw.fill(0); }
+  });
+  app.post('/solana/swaps', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = solanaSwapSchema.safeParse(req.body); if (!parsed.success) return res.code(400).send({ error: 'Invalid Solana swap' });
+    const account = (await store.listExchangeAccounts(req.auth!.user.id)).find((a) => a.id === parsed.data.accountId && a.venue === 'solana_jupiter');
+    if (!account) return res.code(404).send({ error: 'Managed Solana wallet not found' });
+    const existing = (await store.listSolanaTransactions(req.auth!.user.id)).find((x) => x.idempotencyKey === parsed.data.idempotencyKey);
+    if (existing) return res.send({ transaction: existing, duplicate: true });
+    const treasury = process.env.PLEXI_TREASURY_SOLANA_ADDRESS;
+    const treasuryMint = process.env.PLEXI_TREASURY_SOLANA_MINT ?? parsed.data.inputMint;
+    if (!treasury || treasuryMint !== parsed.data.inputMint) return res.code(503).send({ error: 'Treasury fee asset is not configured for this input token' });
+    const fee = calculatePlexiFee(BigInt(parsed.data.amountAtomic), PLEXI_FEE_BPS);
+    if (parsed.data.inputMint !== 'So11111111111111111111111111111111111111112') return res.code(400).send({ error: 'Managed SPL fee transfers require token-account integration' });
+    const envelope = await store.getExchangeCredentialEnvelope(req.auth!.user.id, account.id); if (!envelope) return res.code(500).send({ error: 'Wallet credentials unavailable' });
+    const raw = decrypt(envelope, account.id, getKeyProvider());
+    try {
+      const secretKey = Uint8Array.from((JSON.parse(raw.toString('utf8')) as { secretKey: number[] }).secretKey); const kp = Keypair.fromSecretKey(secretKey);
+      const connection = new Connection(process.env.SOLANA_RPC_URL ?? 'https://api.devnet.solana.com', 'confirmed');
+      const feeTx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: new PublicKey(treasury), lamports: fee.plexiFeeAtomic }));
+      const feeSig = await connection.sendTransaction(feeTx, [kp]);
+      const jupiter = new JupiterSwapClient({ apiKey: process.env.JUPITER_API_KEY });
+      const { order } = await jupiter.createOrder({ taker: kp.publicKey.toBase58(), inputMint: parsed.data.inputMint, outputMint: parsed.data.outputMint, amountAtomic: fee.swapInputAtomic, slippageBps: parsed.data.slippageBps });
+      const tx = VersionedTransaction.deserialize(Buffer.from(order.transaction, 'base64')); tx.sign([kp]);
+      const result = await jupiter.execute(order.requestId, Buffer.from(tx.serialize()).toString('base64'));
+      const transaction = await store.createSolanaTransaction({ userId: req.auth!.user.id, accountId: account.id, kind: 'swap', status: 'confirmed', assetMint: parsed.data.inputMint, amountAtomic: parsed.data.amountAtomic, plexiFeeAtomic: fee.plexiFeeAtomic.toString(), idempotencyKey: parsed.data.idempotencyKey, signature: result.signature, sourceSignature: feeSig });
+      return res.code(201).send({ transaction, feeLamports: fee.plexiFeeAtomic.toString() });
+    } catch (err) { return res.code(502).send({ error: err instanceof Error ? err.message : 'Jupiter swap failed' }); } finally { raw.fill(0); }
+  });
+  app.post('/solana/withdrawals', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = withdrawalSchema.safeParse(req.body); if (!parsed.success || parsed.data.destination !== parsed.data.destinationConfirmation) return res.code(400).send({ error: 'Destination confirmation is required' });
+    if (!verifyTotp(req.auth!.user.totpSecret ?? '', parsed.data.totpCode)) return res.code(401).send({ error: 'Valid 2FA code required' });
+    const account = (await store.listExchangeAccounts(req.auth!.user.id)).find((a) => a.id === parsed.data.accountId && a.venue === 'solana_jupiter'); if (!account) return res.code(404).send({ error: 'Managed Solana wallet not found' });
+    const prior = (await store.listSolanaTransactions(req.auth!.user.id)).find((x) => x.idempotencyKey === parsed.data.idempotencyKey); if (prior) return res.send({ transaction: prior, duplicate: true });
+    const envelope = await store.getExchangeCredentialEnvelope(req.auth!.user.id, account.id); if (!envelope) return res.code(500).send({ error: 'Wallet credentials unavailable' });
+    const raw = decrypt(envelope, account.id, getKeyProvider());
+    try { const secretKey = Uint8Array.from((JSON.parse(raw.toString('utf8')) as { secretKey: number[] }).secretKey); const kp = Keypair.fromSecretKey(secretKey); const amount = BigInt(parsed.data.amountLamports); const connection = new Connection(process.env.SOLANA_RPC_URL ?? 'https://api.devnet.solana.com', 'confirmed'); const balance = await connection.getBalance(kp.publicKey); const reserve = BigInt(process.env.SOLANA_MIN_RESERVE_LAMPORTS ?? '10000000'); if (BigInt(balance) < amount + reserve) return res.code(400).send({ error: 'Withdrawal would breach SOL reserve' }); const sig = await connection.sendTransaction(new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: new PublicKey(parsed.data.destination), lamports: amount })), [kp]); const transaction = await store.createSolanaTransaction({ userId: req.auth!.user.id, accountId: account.id, kind: 'withdrawal', status: 'confirmed', assetMint: 'So11111111111111111111111111111111111111112', amountAtomic: parsed.data.amountLamports, plexiFeeAtomic: '0', idempotencyKey: parsed.data.idempotencyKey, signature: sig, sourceSignature: null }); return res.code(201).send({ transaction }); } catch (err) { return res.code(502).send({ error: err instanceof Error ? err.message : 'Withdrawal failed' }); } finally { raw.fill(0); }
+  });
+  app.post('/solana/copy-trades', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = copyTradeSchema.safeParse(req.body); if (!parsed.success) return res.code(400).send({ error: 'Invalid copy trade configuration' });
+    const account = (await store.listExchangeAccounts(req.auth!.user.id)).find((a) => a.id === parsed.data.accountId && a.venue === 'solana_jupiter');
+    if (!account) return res.code(404).send({ error: 'Managed Solana wallet not found' });
+    const copyTrade = await store.createCopyTrade({ userId: req.auth!.user.id, ...parsed.data });
+    return res.code(201).send({ copyTrade });
+  });
+  app.get('/solana/copy-trades', { preHandler: guards.requireAuth }, async (req) => ({ copyTrades: await store.listCopyTrades(req.auth!.user.id) }));
+  app.patch('/solana/copy-trades/:id', { preHandler: guards.requireAuth }, async (req, res) => {
+    const parsed = copyTradeSchema.partial().safeParse(req.body); if (!parsed.success) return res.code(400).send({ error: 'Invalid copy trade update' });
+    const row = await store.updateCopyTrade(req.auth!.user.id, String((req.params as { id: string }).id), parsed.data);
+    return row ? res.send({ copyTrade: row }) : res.code(404).send({ error: 'Copy trade not found' });
+  });
+  for (const status of ['pause', 'resume'] as const) {
+    app.post(`/solana/copy-trades/:id/${status}`, { preHandler: guards.requireAuth }, async (req, res) => {
+      const row = await store.updateCopyTrade(req.auth!.user.id, String((req.params as { id: string }).id), { status: status === 'pause' ? 'paused' : 'active' });
+      return row ? res.send({ copyTrade: row }) : res.code(404).send({ error: 'Copy trade not found' });
+    });
+  }
 
   app.post(
     '/onboarding/quiz',

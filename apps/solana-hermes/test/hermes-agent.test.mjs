@@ -12,7 +12,8 @@ function makeMemoryRedis() {
   const sets = new Map();
   return {
     async get(k) { return kv.get(k) ?? null; },
-    async set(k, v) { kv.set(k, v); return 'OK'; },
+    async set(k, v, _mode, _seconds, condition) { if (condition === 'NX' && kv.has(k)) return null; kv.set(k, v); return 'OK'; },
+    async eval(_script, _count, k, owner) { if (kv.get(k) !== owner) return 0; kv.delete(k); return 1; },
     async del(k) { return kv.delete(k) ? 1 : 0; },
     async smembers(k) { return Array.from(sets.get(k) ?? []); },
     async sadd(k, ...m) {
@@ -31,6 +32,27 @@ function makeMemoryRedis() {
     async quit() { return 'OK'; },
   };
 }
+
+test('concurrent signals use one atomic reservation', async () => {
+  const redis = makeMemoryRedis();
+  const cfg = buildConfig('MGALE', { HERMES_MODEL: 'test-model' });
+  let release;
+  let entered;
+  const enteredPromise = new Promise((resolve) => { entered = resolve; });
+  const waiting = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  const agent = new HermesAgent({
+    botMode: 'MARTINGALE', systemPrompt: 'test', config: cfg, redis,
+    gmgnClient: {}, telegramSendFn: async () => {}, redisNamespace: 'race:', walletPrivateKey: 'test',
+    chatClient: { chat: { completions: { async create() { calls++; entered(); await waiting; return { choices: [{ message: { content: 'Done' } }] }; } } } },
+  });
+  const first = agent.processSignal('first', '@test');
+  await enteredPromise;
+  await agent.processSignal('second', '@test');
+  assert.equal(calls, 1);
+  release();
+  await first;
+});
 
 test('HermesAgent runs full BUY loop, enforces honeypot & 1-position guard, and exits on TP', async () => {
   const redis = makeMemoryRedis();

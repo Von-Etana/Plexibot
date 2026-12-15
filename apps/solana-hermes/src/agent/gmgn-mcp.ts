@@ -6,6 +6,7 @@ import type {
   ToolResult,
 } from '../types/index.js';
 import { retry } from '../utils/retry.js';
+import type { WalletPerformance } from './wallet-recommendations.js';
 
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -25,7 +26,7 @@ export class GmgnMcpClient {
   constructor(
     private readonly endpoint: string,
     private readonly apiKey: string,
-    private readonly rpcUrl = 'https://api.mainnet-beta.solana.com',
+    private readonly rpcUrl = 'https://api.devnet.solana.com',
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
@@ -67,6 +68,17 @@ export class GmgnMcpClient {
     return { status: res.status, result: { success: true, data: parsed } };
   }
 
+  async discoverProfitableWallets(params: { network?: string; limit?: number } = {}): Promise<ToolResult<WalletPerformance[]>> {
+    try {
+      const { result } = await retry(() => this.callMcp<WalletPerformance[]>('search_profitable_wallets', {
+        network: params.network ?? 'solana', limit: params.limit ?? 50,
+      }));
+      return result;
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : 'wallet discovery failed' };
+    }
+  }
+
   /**
    * Fetches token safety & liquidity metadata via GMGN MCP.
    */
@@ -86,6 +98,30 @@ export class GmgnMcpClient {
       return {
         success: false,
         error: err instanceof Error ? err.message : 'getTokenInfo failed',
+      };
+    }
+  }
+
+  /**
+   * Queries GMGN MCP for top profitable Solana traders for Hermes research ranking.
+   */
+  async getTopTraders(params: {
+    timeframe?: '1d' | '7d' | '30d';
+    limit?: number;
+  } = {}): Promise<ToolResult<WalletPerformance[]>> {
+    try {
+      const { result } = await retry(() =>
+        this.callMcp<WalletPerformance[]>('get_top_traders', {
+          chain: 'sol',
+          timeframe: params.timeframe ?? '7d',
+          limit: params.limit ?? 25,
+        }),
+      );
+      return result;
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'getTopTraders failed',
       };
     }
   }

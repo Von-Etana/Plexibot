@@ -20,7 +20,6 @@ const checkoutSchema = z.object({
 
 const changePlanSchema = z.object({
   plan: z.enum(['free', 'starter', 'pro', 'elite']),
-  remainingRatio: z.number().min(0).max(1).default(0.5),
 });
 
 const flowSchema = z.object({
@@ -57,13 +56,15 @@ export function registerBillingRoutes(
     '/billing/subscription',
     { preHandler: guards.requireAuth },
     async (req) => {
-      const [subscription, effectivePlan, invoices] = await Promise.all([
+      const [subscription, pendingSubscription, effectivePlan, invoices] = await Promise.all([
         store.getActiveSubscription(req.auth!.user.id),
+        store.getPendingSubscription(req.auth!.user.id),
         entitlements.getEffectivePlan(req.auth!.user.id),
         store.listInvoices(req.auth!.user.id),
       ]);
       return {
         subscription,
+        pendingSubscription,
         effectivePlan,
         entitlements: PLANS[effectivePlan].entitlements,
         invoices,
@@ -83,6 +84,13 @@ export function registerBillingRoutes(
       if (!parsed.success) {
         return res.code(400).send({ error: 'Invalid checkout payload' });
       }
+      if (await entitlements.getEffectivePlan(req.auth!.user.id) !== 'free') {
+        return res.code(409).send({ error: 'Use plan change for an existing subscription' });
+      }
+      const pending = await store.getPendingSubscription(req.auth!.user.id);
+      if (pending && Date.now() - pending.createdAt.getTime() < 24 * 3600_000) {
+        return res.code(409).send({ error: 'A checkout is already pending' });
+      }
       const provider = providers[parsed.data.provider];
       const session = await provider.createMonthlyCheckout({
         userId: req.auth!.user.id,
@@ -95,14 +103,8 @@ export function registerBillingRoutes(
         plan: parsed.data.plan,
         provider: provider.name,
         externalId: session.externalId,
-        status: 'active',
+        status: 'pending',
         currency: session.currency,
-      });
-      await store.createInvoice({
-        subscriptionId: sub.id,
-        amount: session.amount,
-        currency: session.currency,
-        externalId: `inv_${session.externalId}`,
       });
       return res.code(201).send({ checkout: session, subscription: sub });
     },
@@ -124,12 +126,34 @@ export function registerBillingRoutes(
       const providerName =
         currentSub?.provider === 'paystack' ? 'paystack' : 'stripe';
 
+      if (!currentSub || currentSub.status !== 'active') return res.code(409).send({ error: 'No active paid subscription' });
+      if (toPlan === 'free') {
+        await providers[providerName].cancelAtPeriodEnd(currentSub.externalId);
+        const subscription = await store.upsertSubscription({ userId, plan: currentSub.plan,
+          provider: providerName, externalId: currentSub.externalId, status: 'active', currency,
+          cancelAtPeriodEnd: true });
+        return res.send({ subscription, effectivePlan: fromPlan, changeAtPeriodEnd: true, pausedBots: 0 });
+      }
+      if (providerName === 'paystack') {
+        const pending = await store.getPendingSubscription(userId);
+        if (pending && Date.now() - pending.createdAt.getTime() < 24 * 3600_000) {
+          return res.code(409).send({ error: 'A checkout is already pending' });
+        }
+        const checkout = await providers.paystack.createMonthlyCheckout({ userId,
+          email: req.auth!.user.email, plan: toPlan, currency });
+        await providers.paystack.cancelAtPeriodEnd(currentSub.externalId);
+        await store.upsertSubscription({ userId, plan: currentSub.plan, provider: 'paystack',
+          externalId: currentSub.externalId, status: 'active', currency, cancelAtPeriodEnd: true });
+        const subscription = await store.upsertSubscription({ userId, plan: toPlan,
+          provider: 'paystack', externalId: checkout.externalId, status: 'pending', currency });
+        return res.send({ checkout, subscription, effectivePlan: fromPlan, pausedBots: 0 });
+      }
       const change = await providers[providerName].changeMonthlyPlan({
         externalSubscriptionId: currentSub?.externalId ?? 'sub_free',
         fromPlan,
         toPlan,
         currency,
-        remainingRatio: parsed.data.remainingRatio,
+        remainingRatio: Math.max(0, Math.min(1, (currentSub.currentPeriodEnd.getTime() - Date.now()) / (currentSub.currentPeriodEnd.getTime() - currentSub.currentPeriodStart.getTime()))),
       });
 
       const updatedSub = await store.upsertSubscription({
@@ -165,6 +189,7 @@ export function registerBillingRoutes(
     async (req, res) => {
       const sub = await store.getActiveSubscription(req.auth!.user.id);
       if (!sub) return res.code(404).send({ error: 'No active subscription' });
+      await providers[sub.provider === 'paystack' ? 'paystack' : 'stripe'].cancelAtPeriodEnd(sub.externalId);
       const updated = await store.upsertSubscription({
         userId: req.auth!.user.id,
         plan: sub.plan,
@@ -269,66 +294,48 @@ export function registerBillingRoutes(
     if (!provider.verifyWebhookSignature(rawBody, sigHeader)) {
       return { status: 401, body: { error: 'Invalid webhook signature' } };
     }
-    const eventId = String(body.id ?? '');
-    const eventType = String(body.type ?? '');
-    const userId = String(body.userId ?? '');
-    const externalId = String(body.externalId ?? '');
-    const plan = String(body.plan ?? 'starter');
-    const currency = String(body.currency ?? 'USD');
-    if (!eventId || !eventType || !userId || !externalId) {
+    const stripeObject = (body.data as { object?: Record<string, unknown> } | undefined)?.object;
+    const paystackData = body.data as Record<string, unknown> | undefined;
+    const obj = providerName === 'stripe' ? stripeObject : paystackData;
+    const meta = (obj?.metadata ?? {}) as Record<string, unknown>;
+    const eventId = String(body.id ?? (providerName === 'paystack' ? paystackData?.reference ?? '' : ''));
+    const eventType = String(providerName === 'paystack' ? body.event ?? '' : body.type ?? '');
+    const status = providerName === 'stripe'
+      ? eventType === 'invoice.paid' && Number(obj?.amount_paid ?? 0) > 0 ? 'active'
+        : eventType === 'invoice.payment_failed' ? 'past_due'
+        : eventType === 'customer.subscription.deleted' ? 'canceled' : 'noop'
+      : eventType === 'charge.success' ? 'active'
+        : eventType === 'invoice.payment_failed' ? 'past_due'
+        : eventType === 'subscription.disable' ? 'canceled' : 'noop';
+    const checkoutId = providerName === 'stripe' && eventType === 'checkout.session.completed'
+      ? String(obj?.id ?? '') : providerName === 'paystack' ? String(obj?.reference ?? '') : '';
+    const stripeParent = obj?.parent as { subscription_details?: { subscription?: string } } | undefined;
+    const subscriptionId = providerName === 'stripe'
+      ? String(obj?.subscription ?? stripeParent?.subscription_details?.subscription ?? (eventType === 'customer.subscription.deleted' ? obj?.id : '') ?? '')
+      : String((obj?.subscription as { subscription_code?: string } | undefined)?.subscription_code ?? obj?.subscription_code ?? '');
+    const userId = String(meta.userId ?? '');
+    const stripeLines = (obj?.lines as { data?: Array<{ period?: { end?: number } }> } | undefined)?.data;
+    const paystackSubscription = obj?.subscription as { next_payment_date?: string } | undefined;
+    const periodEndRaw = providerName === 'stripe' ? stripeLines?.[0]?.period?.end
+      : paystackSubscription?.next_payment_date ?? obj?.next_payment_date;
+    const periodEnd = periodEndRaw ? new Date(providerName === 'stripe' ? Number(periodEndRaw) * 1000 : String(periodEndRaw)) : undefined;
+    if (!eventId || !eventType || !obj || (!checkoutId && !subscriptionId)) {
       return { status: 400, body: { error: 'Malformed webhook event' } };
     }
-    const firstTime = await store.recordWebhookEvent(
-      providerName,
-      eventId,
-      eventType,
-      body,
-    );
-    if (!firstTime) {
+    const result = await store.applyBillingEvent({ provider: providerName, eventId, eventType,
+      payload: body, checkoutId, subscriptionId, userId, status,
+      paidAmountMinor: providerName === 'paystack' && status === 'active' ? Number(obj?.amount) : undefined,
+      paidCurrency: providerName === 'paystack' && status === 'active' ? String(obj?.currency ?? '') : undefined,
+      periodEnd: periodEnd && !Number.isNaN(periodEnd.getTime()) ? periodEnd : undefined });
+    if (result === 'duplicate') {
       return { status: 200, body: { ok: true, duplicate: true } };
     }
-    if (eventType === 'invoice.payment_failed') {
-      const graceUntil = new Date(Date.now() + 3 * 86400_000);
-      await store.upsertSubscription({
-        userId,
-        plan,
-        provider: providerName,
-        externalId,
-        status: 'past_due',
-        currency,
-        graceUntil,
-        retryCount: 1,
-      });
-    } else if (
-      eventType === 'invoice.payment_succeeded' ||
-      eventType === 'subscription.updated'
-    ) {
-      await store.upsertSubscription({
-        userId,
-        plan,
-        provider: providerName,
-        externalId,
-        status: 'active',
-        currency,
-        graceUntil: null,
-        retryCount: 0,
-      });
-    } else if (eventType === 'customer.subscription.deleted') {
-      await store.upsertSubscription({
-        userId,
-        plan: 'free',
-        provider: providerName,
-        externalId,
-        status: 'canceled',
-        currency,
-      });
-      await entitlements.enforceDowngrade(userId, 'free');
-    }
+    if (result === 'unmatched') return { status: 409, body: { error: 'Unmatched billing event' } };
     return { status: 200, body: { ok: true } };
   }
 
   app.post('/webhooks/stripe', async (req, res) => {
-    const raw = JSON.stringify(req.body ?? {});
+    const raw = (req as typeof req & { rawJsonBody?: string }).rawJsonBody ?? '';
     const sig = String(req.headers['stripe-signature'] ?? '');
     const out = await handleWebhook(
       'stripe',
@@ -338,10 +345,11 @@ export function registerBillingRoutes(
     );
     return res.code(out.status).send(out.body);
   });
+  const feePolicySchema = z.object({ product: z.enum(['solana_manual','solana_automated','forex_performance','other']), rateBps: z.number().int().min(0).max(10000), effectiveAt: z.string().datetime(), reason: z.string().min(3).max(200) });
 
   app.post('/webhooks/paystack', async (req, res) => {
-    const raw = JSON.stringify(req.body ?? {});
-    const sig = String(req.headers['x-paystack-signature'] ?? '');
+    const raw = (req as typeof req & { rawJsonBody?: string }).rawJsonBody ?? '';
+    const sig = String(req.headers['paystack-signature'] ?? req.headers['x-paystack-signature'] ?? '');
     const out = await handleWebhook(
       'paystack',
       raw,
@@ -352,6 +360,23 @@ export function registerBillingRoutes(
   });
 
   // Admin Ledger (Dual Approval), Reconciliation, Rebates
+  app.get('/admin/fee-policies', { preHandler: guards.requireAdmin }, async () => ({ policies: await store.listFeePolicies() }));
+  app.post('/admin/fee-policies', { preHandler: guards.requireAdmin }, async (req, res) => {
+    const admin = req.auth!.user; const totp = req.headers['x-admin-totp'];
+    if (!admin.totpEnabled || !admin.totpSecret || typeof totp !== 'string' || !verifyTotp(admin.totpSecret, totp)) return res.code(403).send({ error: 'Admin 2FA verification required' });
+    const parsed = feePolicySchema.safeParse(req.body); if (!parsed.success) return res.code(400).send({ error: 'Invalid fee policy' });
+    const policy = await store.createFeePolicy({ ...parsed.data, effectiveAt: new Date(parsed.data.effectiveAt), createdBy: admin.id });
+    await store.recordAuditLog({ userId: admin.id, action: 'FEE_POLICY_CREATED', details: { policyId: policy.id, product: policy.product, rateBps: policy.rateBps, reason: policy.reason } });
+    return res.code(201).send({ policy });
+  });
+  app.post('/admin/fee-policies/:id/approve', { preHandler: guards.requireAdmin }, async (req, res) => {
+    const admin = req.auth!.user; const totp = req.headers['x-admin-totp']; if (!admin.totpEnabled || !admin.totpSecret || typeof totp !== 'string' || !verifyTotp(admin.totpSecret, totp)) return res.code(403).send({ error: 'Admin 2FA verification required' });
+    try { const policy = await store.approveFeePolicy(String((req.params as {id:string}).id), admin.id); if (!policy) return res.code(404).send({ error: 'Pending fee policy not found' }); await store.recordAuditLog({ userId: admin.id, action: 'FEE_POLICY_APPROVED', details: { policyId: policy.id, product: policy.product, rateBps: policy.rateBps } }); return { policy }; } catch (e) { return res.code(403).send({ error: e instanceof Error ? e.message : 'Approval failed' }); }
+  });
+  app.post('/admin/fee-policies/:id/retire', { preHandler: guards.requireAdmin }, async (req, res) => {
+    const admin = req.auth!.user; const totp = req.headers['x-admin-totp']; if (!admin.totpEnabled || !admin.totpSecret || typeof totp !== 'string' || !verifyTotp(admin.totpSecret, totp)) return res.code(403).send({ error: 'Admin 2FA verification required' });
+    const policy = await store.retireFeePolicy(String((req.params as {id:string}).id), admin.id); if (!policy) return res.code(404).send({ error: 'Fee policy not found' }); await store.recordAuditLog({ userId: admin.id, action: 'FEE_POLICY_RETIRED', details: { policyId: policy.id } }); return { policy };
+  });
   app.get(
     '/admin/ledger',
     { preHandler: guards.requireAdmin },

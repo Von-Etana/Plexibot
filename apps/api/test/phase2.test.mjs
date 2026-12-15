@@ -12,8 +12,10 @@ function makeKeyProvider() {
 
 test('auth, 2FA enforcement, session rotation, revocation, and RBAC', async (t) => {
   const store = new MemoryApiStore();
+  const emails = [];
   const app = await createApi(async () => {}, 'silent', {
     store,
+    auth: { sendEmail: async (_to, _subject, url) => { emails.push(url); }, verifyGoogleToken: async () => ({ email: 'admin@example.com', sub: 'google-admin-1' }) },
     trading: { keyProvider: makeKeyProvider() },
   });
   t.after(() => app.close());
@@ -27,13 +29,13 @@ test('auth, 2FA enforcement, session rotation, revocation, and RBAC', async (t) 
   assert.equal(regA.statusCode, 201);
   const bodyA = regA.json();
   assert.ok(bodyA.sessionToken);
-  assert.ok(bodyA.verificationToken);
+  assert.equal(bodyA.verificationToken, undefined);
 
   // Verify email
   const ver = await app.inject({
     method: 'POST',
     url: '/auth/verify-email',
-    payload: { token: bodyA.verificationToken },
+    payload: { token: new URL(emails[0]).searchParams.get('verify') },
   });
   assert.equal(ver.statusCode, 200);
 
@@ -113,14 +115,15 @@ test('auth, 2FA enforcement, session rotation, revocation, and RBAC', async (t) 
   });
   assert.equal(adminCheckFail.statusCode, 403);
 
-  const adminUser = await store.createUser({
+  await store.createUser({
     email: 'admin@example.com',
     role: 'admin',
+    googleSub: 'google-admin-1',
   });
   const adminLogin = await app.inject({
     method: 'POST',
     url: '/auth/google',
-    payload: { email: adminUser.email, googleSub: 'google-admin-1' },
+    payload: { idToken: 'verified-admin' },
   });
   assert.equal(adminLogin.statusCode, 200);
   const adminOk = await app.inject({
@@ -181,6 +184,7 @@ test('onboarding, exchange key validation, cross-user isolation, and telegram /c
   const store = new MemoryApiStore();
   const app = await createApi(async () => {}, 'silent', {
     store,
+    auth: { sendEmail: async () => {} },
     trading: {
       keyProvider: makeKeyProvider(),
       telegramServiceSecret: 'tg-secret',

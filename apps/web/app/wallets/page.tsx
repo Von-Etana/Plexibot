@@ -8,6 +8,7 @@ import { ArrowUpRightIcon, WalletIcon } from '../../components/ui/Icons';
 
 type Wallet = { id: string; label: string; publicKey?: string; venue: string; mode: string };
 type Tx = { id: string; kind: string; status: string; amountAtomic: string; signature?: string | null; createdAt: string };
+type CopyBot = { id: string; followedWallet: string; status: 'active' | 'paused'; maxPerTrade: number; maxDaily: number };
 type SolanaProvider = { connect: () => Promise<{ publicKey?: { toBase58?: () => string } } | void>; disconnect?: () => Promise<void>; publicKey?: { toBase58?: () => string } };
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ declare global {
 export default function WalletsPage() {
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [transactions, setTransactions] = useState<Tx[]>([]);
+  const [copyBots, setCopyBots] = useState<CopyBot[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [externalAddress, setExternalAddress] = useState('');
@@ -56,12 +58,14 @@ export default function WalletsPage() {
   async function load() {
     setLoading(true);
     try {
-      const [accounts, txs] = await Promise.all([
+      const [accounts, txs, copies] = await Promise.all([
         apiFetch<{ accounts: Wallet[] }>('/accounts'),
         apiFetch<{ transactions: Tx[] }>('/solana/transactions'),
+        apiFetch<{ copyTrades: CopyBot[] }>('/solana/copy-trades').catch(() => ({ copyTrades: [] })),
       ]);
       setWallets(accounts.accounts.filter((x) => x.venue === 'solana_jupiter'));
       setTransactions(txs.transactions);
+      setCopyBots(copies.copyTrades);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to load wallets');
     } finally {
@@ -167,14 +171,33 @@ export default function WalletsPage() {
         </article>
 
         <article className="bento-card">
-          <h2 className="card-title" style={{ marginBottom: '0.5rem' }}>Capabilities</h2>
-          <div className="list-row"><span>Deposit</span><span className="muted">Dedicated SOL address</span></div>
-          <div className="list-row"><span>Swap</span><span className="muted">Jupiter v6 · 1% fee</span></div>
-          <div className="list-row"><span>Withdraw</span><span className="muted">2FA + destination guard</span></div>
-          <div className="list-row">
-            <span>Copy Trade</span>
-            <Link href="/strategies" className="link">Configure →</Link>
+          <div className="card-header" style={{ marginBottom: '0.5rem' }}>
+            <h2 className="card-title">Copy Trading Bots ({copyBots.length})</h2>
+            <Link href="/strategies?mode=copy" className="link" style={{ fontSize: '0.8rem' }}>Manage →</Link>
           </div>
+          {copyBots.length === 0 ? (
+            <>
+              <div className="list-row"><span>Deposit</span><span className="muted">Dedicated SOL address</span></div>
+              <div className="list-row"><span>Swap</span><span className="muted">Jupiter v6 · 1% fee</span></div>
+              <div className="list-row"><span>Withdraw</span><span className="muted">2FA + destination guard</span></div>
+              <div className="list-row">
+                <span>Copy Trade</span>
+                <Link href="/strategies?mode=copy" className="link">Create bot →</Link>
+              </div>
+            </>
+          ) : (
+            copyBots.slice(0, 4).map((b) => (
+              <div key={b.id} className="list-row">
+                <span>
+                  <strong className="tabular">{b.followedWallet.slice(0, 6)}…{b.followedWallet.slice(-4)}</strong>
+                  <small className="muted">${b.maxPerTrade}/trade · ${b.maxDaily}/day</small>
+                </span>
+                <span className={`badge ${b.status === 'active' ? 'badge-success' : 'badge-warning'}`}>
+                  {b.status}
+                </span>
+              </div>
+            ))
+          )}
         </article>
       </div>
 

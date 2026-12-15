@@ -1958,3 +1958,66 @@ tbody tr:hover {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+
+
+/* Beginner-Friendly InfoTip & Calm 3-Zone Investor Hero */
+.info-tip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: 0.3rem;
+}
+
+.info-tip-btn {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.info-tip-btn:hover,
+.info-tip-btn[aria-expanded='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.info-tip-pop {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.4rem);
+  z-index: 60;
+  width: min(260px, 72vw);
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  font-size: 0.76rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text);
+  text-align: left;
+}
+
+.investor-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(270px, 1fr);
+  gap: 1.15rem;
+  align-items: stretch;
+}
+
+@media (max-width: 1024px) {
+  .investor-hero-grid {
+    grid-template-columns: 1fr;
+  }
+}

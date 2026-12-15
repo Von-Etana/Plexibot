@@ -38,6 +38,39 @@ export interface ExchangeAccountRecord {
   createdAt: Date;
 }
 
+export interface SolanaTransactionRecord {
+  id: string;
+  userId: string;
+  accountId: string;
+  kind: 'deposit' | 'swap' | 'withdrawal' | 'fee';
+  status: 'pending' | 'confirmed' | 'failed';
+  assetMint: string;
+  amountAtomic: string;
+  plexiFeeAtomic: string;
+  idempotencyKey: string;
+  signature: string | null;
+  sourceSignature: string | null;
+  createdAt: Date;
+}
+
+export interface CopyTradeRecord {
+  id: string;
+  userId: string;
+  accountId: string;
+  followedWallet: string;
+  status: 'active' | 'paused';
+  sizingMode: 'fixed' | 'percentage';
+  sizingValue: number;
+  maxPerTrade: number;
+  maxDaily: number;
+  maxSlippageBps: number;
+  allowedMints: string[];
+  blockedMints: string[];
+  createdAt: Date;
+}
+export interface WalletRecommendationRecord { id: string; network: string; recommendations: unknown[]; rawResponse: unknown; observedAt: Date; }
+export interface FeePolicyRecord { id:string; product:'solana_manual'|'solana_automated'|'forex_performance'|'other'; rateBps:number; version:number; status:'pending'|'active'|'retired'; effectiveAt:Date; reason:string; createdBy:string; approvedBy:string|null; createdAt:Date; }
+
 export interface RiskSettingsRecord {
   userId: string;
   dailyLossPercent: number;
@@ -270,6 +303,18 @@ export interface ApiStore {
     label: string;
     envelope?: Envelope;
   }): Promise<ExchangeAccountRecord>;
+  getExchangeCredentialEnvelope(userId: string, accountId: string): Promise<Envelope | null>;
+  listSolanaTransactions(userId: string): Promise<SolanaTransactionRecord[]>;
+  createSolanaTransaction(input: Omit<SolanaTransactionRecord, 'id' | 'createdAt'>): Promise<SolanaTransactionRecord>;
+  listCopyTrades(userId: string): Promise<CopyTradeRecord[]>;
+  createCopyTrade(input: Omit<CopyTradeRecord, 'id' | 'createdAt'>): Promise<CopyTradeRecord>;
+  updateCopyTrade(userId: string, id: string, patch: Partial<Pick<CopyTradeRecord, 'status' | 'sizingMode' | 'sizingValue' | 'maxPerTrade' | 'maxDaily' | 'maxSlippageBps' | 'allowedMints' | 'blockedMints'>>): Promise<CopyTradeRecord | null>;
+  getLatestWalletRecommendations(network: string): Promise<WalletRecommendationRecord | null>;
+  saveWalletRecommendations(input: Omit<WalletRecommendationRecord, 'id'>): Promise<WalletRecommendationRecord>;
+  listFeePolicies(product?: FeePolicyRecord['product']): Promise<FeePolicyRecord[]>;
+  createFeePolicy(input: Omit<FeePolicyRecord, 'id'|'createdAt'|'approvedBy'|'status'|'version'>): Promise<FeePolicyRecord>;
+  approveFeePolicy(id: string, adminId: string): Promise<FeePolicyRecord | null>;
+  retireFeePolicy(id: string, adminId: string): Promise<FeePolicyRecord | null>;
 
   // Strategies & Bots
   listStrategies(): Promise<StrategyRecord[]>;
@@ -328,6 +373,7 @@ export interface ApiStore {
 
   // Phase 3: Billing, HWM Commission, Rebates, Reconciliation, Compliance
   getActiveSubscription(userId: string): Promise<SubscriptionRecord | null>;
+  getPendingSubscription(userId: string): Promise<SubscriptionRecord | null>;
   upsertSubscription(input: {
     userId: string;
     plan: string;
@@ -345,6 +391,13 @@ export interface ApiStore {
     eventType: string,
     payload: Record<string, unknown>,
   ): Promise<boolean>;
+  applyBillingEvent(input: {
+    provider: 'stripe' | 'paystack'; eventId: string; eventType: string;
+    payload: Record<string, unknown>; checkoutId?: string; subscriptionId?: string;
+    userId?: string; status: 'active' | 'past_due' | 'canceled' | 'noop';
+    paidAmountMinor?: number; paidCurrency?: string;
+    periodEnd?: Date;
+  }): Promise<'applied' | 'duplicate' | 'unmatched'>;
   listInvoices(userId: string): Promise<InvoiceRecord[]>;
   createInvoice(input: {
     subscriptionId: string;

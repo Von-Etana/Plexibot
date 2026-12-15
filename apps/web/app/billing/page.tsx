@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
 import { ShieldIcon } from '../../components/ui/Icons';
+import { useUiMode } from '../../components/ui/UiModeContext';
 
 interface PlanDef {
   id: 'free' | 'starter' | 'pro' | 'elite';
@@ -65,6 +66,7 @@ const FALLBACK_PLANS: PlanDef[] = [
 ];
 
 export default function BillingPage() {
+  const { isSimple } = useUiMode();
   const [plans, setPlans] = useState<PlanDef[]>(FALLBACK_PLANS);
   const [currency, setCurrency] = useState<'USD' | 'EUR' | 'NGN'>('USD');
   const [provider, setProvider] = useState<'stripe' | 'paystack'>('stripe');
@@ -233,10 +235,13 @@ export default function BillingPage() {
         <div className="section-heading">
           <div>
             <p className="eyebrow">Deposit &amp; Withdrawal Neutral</p>
-            <h2 className="card-title">High-Water-Mark Commission Ledger</h2>
+            <h2 className="card-title">{isSimple ? 'Profit-Only Performance Fee' : 'High-Water-Mark Commission Ledger'}</h2>
           </div>
           <span className="badge badge-success"><ShieldIcon size={13} /> $0 Fee on Losses or Deposits</span>
         </div>
+        <p className="muted" style={{ marginBottom: '0.85rem' }}>
+          You only pay a performance fee when your trading profits reach a new all-time high — never on deposits or losing months.
+        </p>
 
         {ledger.length === 0 ? (
           <p className="muted">

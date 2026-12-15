@@ -3,6 +3,7 @@ import { JetBrains_Mono, Plus_Jakarta_Sans, Space_Grotesk } from 'next/font/goog
 import type { ReactNode } from 'react';
 import './globals.css';
 import { AppShell } from '../components/AppShell';
+import { UiModeProvider } from '../components/ui/UiModeContext';
 
 const displayFont = Space_Grotesk({
   subsets: ['latin'],
@@ -42,7 +43,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       className={`${displayFont.variable} ${sansFont.variable} ${monoFont.variable}`}
     >
       <body>
-        <AppShell>{children}</AppShell>
+        <UiModeProvider>
+          <AppShell>{children}</AppShell>
+        </UiModeProvider>
       </body>
     </html>
   );

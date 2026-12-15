@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { z } from 'zod';
 import type { BotConfig, BotMode } from '../types/index.js';
+const booleanEnv = z.preprocess((value) => typeof value === 'string' ? value.toLowerCase() === 'true' : value, z.boolean());
 
 const sharedSchema = z.object({
   HERMES_BASE_URL: z.string().url().default('https://inference-api.nousresearch.com/v1'),
@@ -8,8 +9,11 @@ const sharedSchema = z.object({
   HERMES_MODEL: z.string().min(1).default('NousResearch/Hermes-4-70B'),
   GMGN_MCP_ENDPOINT: z.string().url().default('https://gmgn.ai/mcp'),
   GMGN_MCP_API_KEY: z.string().default(''),
-  SOLANA_RPC_URL: z.string().url().default('https://api.mainnet-beta.solana.com'),
-  SOLANA_RPC_FALLBACK_URL: z.string().url().default('https://api.mainnet-beta.solana.com'),
+  EXECUTION_ENV: z.enum(['paper', 'sandbox', 'production-live']).default('paper'),
+  LIVE_TRADING_ENABLED: booleanEnv.default(false),
+  SOLANA_NETWORK: z.enum(['devnet', 'mainnet-beta']).default('devnet'),
+  SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
+  SOLANA_RPC_FALLBACK_URL: z.string().url().default('https://api.devnet.solana.com'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   BIRDEYE_API_KEY: z.string().default(''),
   CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.65),
@@ -24,6 +28,8 @@ export function buildConfig(
   env: Record<string, string | undefined> = process.env,
 ): BotConfig {
   const shared = sharedSchema.parse(env);
+  if (shared.EXECUTION_ENV === 'production-live' && !shared.LIVE_TRADING_ENABLED) throw new Error('production-live requires LIVE_TRADING_ENABLED=true');
+  if (shared.EXECUTION_ENV !== 'production-live' && shared.SOLANA_NETWORK === 'mainnet-beta') throw new Error('mainnet-beta requires production-live');
   const mode: BotMode = prefix === 'MGALE' ? 'MARTINGALE' : 'SNIPER';
 
   const get = (key: string, fallback: string) => env[`${prefix}_${key}`] ?? fallback;

@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../lib/api';
 import { ExchangeIcon, ShieldIcon } from '../../components/ui/Icons';
 import { HowToCard, JourneyStepper } from '../../components/ui/JourneyGuide';
+import { BybitLogo, JupiterLogo, OkxLogo } from '../../components/ui/BrandLogos';
 
 interface ExchangeAccount {
   id: string;
@@ -126,8 +127,11 @@ export default function ExchangesPage() {
                   setLabel(v.name);
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: '0.88rem' }}>{v.name}</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                    {v.id === 'bybit' ? <BybitLogo size={20} /> : v.id === 'okx' ? <OkxLogo size={20} /> : <JupiterLogo size={20} />}
+                    <strong style={{ fontSize: '0.88rem' }}>{v.name}</strong>
+                  </span>
                   <span className="badge">{v.badge}</span>
                 </div>
                 <span className="muted" style={{ fontSize: '0.75rem' }}>{v.desc}</span>

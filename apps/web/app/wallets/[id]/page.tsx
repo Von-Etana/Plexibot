@@ -8,6 +8,7 @@ import { apiFetch } from '../../../lib/api';
 import { CopyButton } from '../../../components/ui/CopyButton';
 import { ArrowUpRightIcon, LockIcon, WalletIcon } from '../../../components/ui/Icons';
 import { HowToCard, JourneyStepper } from '../../../components/ui/JourneyGuide';
+import { CoinbaseWalletLogo, PhantomLogo, TrustWalletLogo } from '../../../components/ui/BrandLogos';
 
 const SOL = 'So11111111111111111111111111111111111111112';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -305,17 +306,33 @@ export default function WalletDetailPage() {
                 </div>
               </div>
               <div className="button-row" style={{ marginBottom: 0 }}>
-                {['Phantom', 'Trust Wallet', 'Coinbase Wallet'].map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy || !balance?.publicKey || fundAtomic === null}
-                    onClick={() => void fundFromBrowserWallet(name)}
-                  >
-                    Fund via {name}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !balance?.publicKey || fundAtomic === null}
+                  onClick={() => void fundFromBrowserWallet('Phantom')}
+                >
+                  <PhantomLogo size={17} />
+                  <span>Fund via Phantom</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !balance?.publicKey || fundAtomic === null}
+                  onClick={() => void fundFromBrowserWallet('Trust Wallet')}
+                >
+                  <TrustWalletLogo size={17} />
+                  <span>Fund via Trust Wallet</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !balance?.publicKey || fundAtomic === null}
+                  onClick={() => void fundFromBrowserWallet('Coinbase Wallet')}
+                >
+                  <CoinbaseWalletLogo size={17} />
+                  <span>Fund via Coinbase Wallet</span>
+                </button>
               </div>
             </div>
 

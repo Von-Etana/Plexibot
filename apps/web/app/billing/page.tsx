@@ -5,6 +5,7 @@ import { apiFetch } from '../../lib/api';
 import { ConfirmSheet } from '../../components/ui/ConfirmSheet';
 import { ShieldIcon } from '../../components/ui/Icons';
 import { useUiMode } from '../../components/ui/UiModeContext';
+import { PaystackLogo, StripeLogo } from '../../components/ui/BrandLogos';
 
 interface PlanDef {
   id: 'free' | 'starter' | 'pro' | 'elite';
@@ -160,11 +161,13 @@ export default function BillingPage() {
             ))}
           </div>
           <div className="pill-tabs" role="group" aria-label="Payment provider">
-            <button type="button" className={`pill-tab${provider === 'stripe' ? ' active' : ''}`} onClick={() => setProvider('stripe')}>
-              Stripe
+            <button type="button" className={`pill-tab${provider === 'stripe' ? ' active' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }} onClick={() => setProvider('stripe')}>
+              <StripeLogo size={15} />
+              <span>Stripe</span>
             </button>
-            <button type="button" className={`pill-tab${provider === 'paystack' ? ' active' : ''}`} onClick={() => setProvider('paystack')}>
-              Paystack
+            <button type="button" className={`pill-tab${provider === 'paystack' ? ' active' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }} onClick={() => setProvider('paystack')}>
+              <PaystackLogo size={15} />
+              <span>Paystack</span>
             </button>
           </div>
           {activePlan !== 'free' && (

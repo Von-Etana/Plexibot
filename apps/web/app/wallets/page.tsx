@@ -6,6 +6,7 @@ import { apiFetch } from '../../lib/api';
 import { MiniSparkline } from '../../components/ui/Charts';
 import { ArrowUpRightIcon, WalletIcon } from '../../components/ui/Icons';
 import { HowToCard, JourneyStepper } from '../../components/ui/JourneyGuide';
+import { CoinbaseWalletLogo, PhantomLogo, SolanaLogo, TrustWalletLogo } from '../../components/ui/BrandLogos';
 
 type Wallet = { id: string; label: string; publicKey?: string; venue: string; mode: string };
 type Tx = { id: string; kind: string; status: string; amountAtomic: string; signature?: string | null; createdAt: string };
@@ -183,11 +184,22 @@ export default function WalletsPage() {
             Detect Phantom, Trust Wallet, or Coinbase Wallet in this browser, then open any managed wallet to fund it in 1 click.
           </p>
           <div className="button-row" style={{ marginBottom: externalAddress ? '0.8rem' : 0 }}>
-            {['Phantom', 'Trust Wallet', 'Coinbase Wallet', 'Solana wallet'].map((name) => (
-              <button key={name} type="button" className="btn btn-secondary" onClick={() => void connectExternal(name)}>
-                {name}
-              </button>
-            ))}
+            <button type="button" className="btn btn-secondary" onClick={() => void connectExternal('Phantom')}>
+              <PhantomLogo size={18} />
+              <span>Phantom</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => void connectExternal('Trust Wallet')}>
+              <TrustWalletLogo size={18} />
+              <span>Trust Wallet</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => void connectExternal('Coinbase Wallet')}>
+              <CoinbaseWalletLogo size={18} />
+              <span>Coinbase Wallet</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => void connectExternal('Solana wallet')}>
+              <SolanaLogo size={18} />
+              <span>Other Solana</span>
+            </button>
           </div>
           {externalAddress && (
             <div className="notice" role="status" style={{ marginBottom: 0 }}>

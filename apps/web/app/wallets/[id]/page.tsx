@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import { apiFetch } from '../../../lib/api';
 import { CopyButton } from '../../../components/ui/CopyButton';
 import { ArrowUpRightIcon, LockIcon, WalletIcon } from '../../../components/ui/Icons';
@@ -11,6 +12,19 @@ import { HowToCard, JourneyStepper } from '../../../components/ui/JourneyGuide';
 const SOL = 'So11111111111111111111111111111111111111112';
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 type Balance = { publicKey: string; network: string; solLamports: string };
+
+type BrowserSolanaProvider = {
+  isPhantom?: boolean;
+  publicKey?: { toBase58?: () => string };
+  connect: () => Promise<{ publicKey?: { toBase58?: () => string } } | void>;
+  signAndSendTransaction?: (tx: Transaction) => Promise<{ signature: string } | string>;
+};
+
+type BrowserSolanaWindow = Window & {
+  solana?: BrowserSolanaProvider;
+  trustwallet?: { solana?: BrowserSolanaProvider };
+  coinbaseWalletExtension?: { solana?: BrowserSolanaProvider };
+};
 
 function toLamports(amount: string): bigint | null {
   if (!/^\d+(\.\d{1,9})?$/.test(amount)) return null;
@@ -27,8 +41,9 @@ function formatSol(lamports: bigint): string {
 
 export default function WalletDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const [tab, setTab] = useState<'deposit' | 'swap' | 'withdraw'>('swap');
+  const [tab, setTab] = useState<'deposit' | 'swap' | 'withdraw'>('deposit');
   const [balance, setBalance] = useState<Balance | null>(null);
+  const [fundAmount, setFundAmount] = useState('0.25');
   const [swapInput, setSwapInput] = useState('');
   const [withdrawInput, setWithdrawInput] = useState('');
   const [destination, setDestination] = useState('');
@@ -39,6 +54,7 @@ export default function WalletDetailPage() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  const fundAtomic = toLamports(fundAmount);
   const swapAtomic = toLamports(swapInput);
   const fee = swapAtomic === null ? 0n : swapAtomic / 100n;
   const swapNet = swapAtomic === null ? 0n : swapAtomic - fee;
@@ -57,6 +73,67 @@ export default function WalletDetailPage() {
   useEffect(() => {
     void refresh();
   }, [id]);
+
+  function getBrowserProviders() {
+    const w = window as unknown as BrowserSolanaWindow;
+    return [
+      { name: 'Phantom', provider: w.solana?.isPhantom ? w.solana : undefined },
+      { name: 'Trust Wallet', provider: w.trustwallet?.solana },
+      { name: 'Coinbase Wallet', provider: w.coinbaseWalletExtension?.solana },
+      { name: 'Solana Wallet', provider: w.solana },
+    ].filter(
+      (x, i, all) => x.provider && all.findIndex((y) => y.provider === x.provider) === i,
+    ) as Array<{ name: string; provider: BrowserSolanaProvider }>;
+  }
+
+  async function fundFromBrowserWallet(providerName: string) {
+    if (!balance?.publicKey || fundAtomic === null) return;
+    const match = getBrowserProviders().find((p) => p.name === providerName);
+    if (!match) {
+      return setStatus(`${providerName} extension not detected in this browser. Copy the address above to send SOL manually.`);
+    }
+    if (!match.provider.signAndSendTransaction) {
+      return setStatus(`${providerName} does not support direct transaction signing in this browser.`);
+    }
+
+    setBusy(true);
+    setStatus(`Connecting ${providerName} to send ${fundAmount} SOL…`);
+    try {
+      const connRes = await match.provider.connect();
+      const senderKey = connRes?.publicKey ?? match.provider.publicKey;
+      const senderStr = senderKey?.toBase58?.();
+      if (!senderStr) throw new Error('Wallet did not return a sender address.');
+
+      const rpcUrl =
+        balance.network === 'mainnet-beta'
+          ? 'https://api.mainnet-beta.solana.com'
+          : 'https://api.devnet.solana.com';
+      const connection = new Connection(rpcUrl, 'confirmed');
+      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+
+      const tx = new Transaction({
+        feePayer: new PublicKey(senderStr),
+        recentBlockhash: blockhash,
+      }).add(
+        SystemProgram.transfer({
+          fromPubkey: new PublicKey(senderStr),
+          toPubkey: new PublicKey(balance.publicKey),
+          lamports: Number(fundAtomic),
+        }),
+      );
+
+      const sent = await match.provider.signAndSendTransaction(tx);
+      const sig = typeof sent === 'string' ? sent : sent.signature;
+      setStatus(`Deposit submitted (${sig.slice(0, 10)}…). Waiting for confirmation…`);
+      await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed');
+      await refresh();
+      setStatus(`Deposit confirmed! ${fundAmount} SOL added to your managed wallet.`);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : `${providerName} deposit cancelled or failed.`);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function applyPercent(pct: number) {
     if (!balance) return;
@@ -131,7 +208,12 @@ export default function WalletDetailPage() {
           <h1 id="wallet-detail-heading">Wallet Overview</h1>
           <p className="muted">{balance ? `Network: ${balance.network}` : loading ? 'Loading wallet…' : `Wallet ID: ${id}`}</p>
         </div>
-        <Link href="/wallets" className="btn btn-secondary">← Back to Wallets</Link>
+        <div className="button-row" style={{ marginBottom: 0 }}>
+          <button type="button" className="btn btn-secondary" onClick={() => void refresh()}>
+            Refresh Balance
+          </button>
+          <Link href="/wallets" className="btn btn-secondary">← Back to Wallets</Link>
+        </div>
       </div>
 
       {status && <div className="notice" role="status"><span>{status}</span></div>}
@@ -184,25 +266,73 @@ export default function WalletDetailPage() {
         </div>
 
         {tab === 'deposit' && (
-          <div style={{ display: 'grid', gap: '0.85rem' }}>
+          <div style={{ display: 'grid', gap: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
               <WalletIcon size={20} style={{ color: 'var(--accent)' }} />
               <h2 className="card-title">Deposit SOL</h2>
             </div>
-            <p className="muted">
-              Send SOL or supported SPL tokens to your dedicated managed wallet address below.
-            </p>
+
             <div className="notice" style={{ marginBottom: 0 }}>
               <code className="tabular" style={{ overflowWrap: 'anywhere', fontWeight: 600 }}>
                 {balance?.publicKey ?? 'Address unavailable until wallet loads'}
               </code>
               {balance?.publicKey && <CopyButton value={balance.publicKey} label="Copy" />}
             </div>
+
+            {/* 1-Click Deposit from Connected Browser Wallet */}
+            <div className="tx-bento-tile" style={{ gap: '0.75rem' }}>
+              <div>
+                <strong style={{ fontSize: '0.92rem' }}>Fund with 1 Click from Browser Wallet</strong>
+                <p className="muted" style={{ fontSize: '0.78rem', marginTop: '0.2rem' }}>
+                  Transfer SOL straight from Phantom, Trust Wallet, or Coinbase Wallet into your managed wallet.
+                </p>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', alignItems: 'center' }}>
+                <input
+                  aria-label="Deposit amount in SOL"
+                  value={fundAmount}
+                  onChange={(e) => setFundAmount(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="0.25"
+                  style={{ width: 110, minHeight: '2.35rem', padding: '0.4rem 0.7rem', borderRadius: '0.75rem', border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--text)' }}
+                />
+                <div className="chip-row">
+                  {['0.1', '0.25', '0.5', '1'].map((amt) => (
+                    <button key={amt} type="button" className={`chip${fundAmount === amt ? ' active' : ''}`} onClick={() => setFundAmount(amt)}>
+                      {amt} SOL
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="button-row" style={{ marginBottom: 0 }}>
+                {['Phantom', 'Trust Wallet', 'Coinbase Wallet'].map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || !balance?.publicKey || fundAtomic === null}
+                    onClick={() => void fundFromBrowserWallet(name)}
+                  >
+                    Fund via {name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {balance?.network === 'devnet' && (
+              <div className="notice" style={{ marginBottom: 0 }}>
+                <span><strong>Practicing on Devnet?</strong> Request free test SOL at <code>faucet.solana.com</code> using your address above.</span>
+                <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ minHeight: '2.1rem' }}>
+                  Open Faucet ↗
+                </a>
+              </div>
+            )}
+
             <HowToCard
               title="Funding checklist"
               steps={[
                 'Verify the network above (Devnet for practice, Mainnet for real SOL).',
-                'Send SOL to the address above and wait ~5 seconds for confirmation.',
+                'Fund via 1-click browser wallet above or send SOL from any exchange to your copied address.',
                 'Keep at least 0.01 SOL reserved for gas, then launch your Solana bot or copy trader.',
               ]}
             />

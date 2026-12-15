@@ -180,7 +180,7 @@ export default function WalletsPage() {
         <article className="bento-card">
           <h2 className="card-title" style={{ marginBottom: '0.4rem' }}>Connect External Wallet</h2>
           <p className="muted" style={{ marginBottom: '0.9rem' }}>
-            Detect an address from your browser extension for read-only session tracking.
+            Detect Phantom, Trust Wallet, or Coinbase Wallet in this browser, then open any managed wallet to fund it in 1 click.
           </p>
           <div className="button-row" style={{ marginBottom: externalAddress ? '0.8rem' : 0 }}>
             {['Phantom', 'Trust Wallet', 'Coinbase Wallet', 'Solana wallet'].map((name) => (
